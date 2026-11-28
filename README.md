@@ -29,6 +29,6 @@ cat file.zov | ./zovfmt
 
 With no path, zovfmt reads standard input and writes formatted output to standard output. Explicit file paths are formatted in place.
 
-This prototype performs lossless token lexing and basic whitespace and block layout. It does not yet parse the complete Zov grammar, wrap long lines, recurse into directories, preserve file permission bits during atomic replacement, or pass the specification's syntax-corpus and safety gates. Its lexer is not a substitute for compilation. Review changes before formatting important files.
+This prototype performs lossless token lexing, validates nested delimiter kinds, and applies basic whitespace and block layout. It does not yet parse the complete Zov grammar, wrap long lines, recurse into directories, preserve file permission bits during atomic replacement, or pass the specification's syntax-corpus and safety gates. Its lexer is not a substitute for compilation. Review changes before formatting important files.
 
 AI assistance was used to draft the initial design and implementation under maintainer direction. The implementation remains an early prototype and has not completed the specification's compatibility or safety gates.
