@@ -5,6 +5,7 @@ use std::mem as mem;
 use std::vec as vec;
 
 use <unistd.h> as u;
+use <stdio.h> as c;
 
 type Token = struct {
     kind: u8,
@@ -16,6 +17,14 @@ type Token = struct {
 type SourceLine = struct {
     start: usize,
     end: usize,
+};
+
+fn report[T](message: T) void = {
+    let output = "" + message;
+    let view: str = output.view();
+    c::fwrite(view.data as *void, 1usize, view.len, c::stderr);
+    c::fputc(10, c::stderr);
+    output.free();
 };
 
 fn is_space(c: u8) bool = {
@@ -96,7 +105,7 @@ fn lex(source: str, tokens: &mut vec::Vec[Token], path: str) bool = {
                 i += 1usize;
             };
             if (!closed) {
-                io::println("{path}:{start_line}: unterminated block comment");
+                report("{path}:{start_line}: unterminated block comment");
                 return false;
             };
         } else if (c == 34u8 || c == 39u8) {
@@ -118,7 +127,7 @@ fn lex(source: str, tokens: &mut vec::Vec[Token], path: str) bool = {
                 };
             };
             if (!closed) {
-                io::println("{path}:{start_line}: unterminated literal");
+                report("{path}:{start_line}: unterminated literal");
                 return false;
             };
         } else if (is_ident_start(c)) {
@@ -181,7 +190,7 @@ fn lex(source: str, tokens: &mut vec::Vec[Token], path: str) bool = {
                   c == 42u8 || c == 47u8 || c == 37u8 || c == 38u8 || c == 124u8 ||
                   c == 94u8 || c == 60u8 || c == 62u8 || c == 33u8 || c == 63u8 ||
                   c == 126u8)) {
-                io::println("{path}:{start_line}: unsupported character");
+                report("{path}:{start_line}: unsupported character");
                 return false;
             };
         };
@@ -314,7 +323,7 @@ fn format_source(source: str, path: str) (String | i32) = {
             delimiters.push(123u8);
             if (next_exists && token_is(source, next, "}")) {
                 if (!consume_closer(&mut delimiters, 125u8)) {
-                    io::println("{path}: mismatched closing delimiter");
+                    report("{path}: mismatched closing delimiter");
                     tokens.free(); out.free(); delimiters.free(); return 1;
                 };
                 append_bytes(&mut out, "}");
@@ -328,8 +337,8 @@ fn format_source(source: str, path: str) (String | i32) = {
             continue;
         };
         if (token_is(source, token, "}")) {
-            if (!consume_closer(&mut delimiters, 125u8)) { io::println("{path}: mismatched closing delimiter"); tokens.free(); out.free(); delimiters.free(); return 1; };
-            if (braces == 0usize) { io::println("{path}: unmatched closing brace"); tokens.free(); out.free(); delimiters.free(); return 1; };
+            if (!consume_closer(&mut delimiters, 125u8)) { report("{path}: mismatched closing delimiter"); tokens.free(); out.free(); delimiters.free(); return 1; };
+            if (braces == 0usize) { report("{path}: unmatched closing brace"); tokens.free(); out.free(); delimiters.free(); return 1; };
             braces -= 1usize;
             if (indent > 0usize) { indent -= 1usize; };
             ensure_newline(&mut out, false);
@@ -358,8 +367,8 @@ fn format_source(source: str, path: str) (String | i32) = {
             continue;
         };
         if (token_is(source, token, ")")) {
-            if (!consume_closer(&mut delimiters, 41u8)) { io::println("{path}: mismatched closing delimiter"); tokens.free(); out.free(); delimiters.free(); return 1; };
-            if (parens == 0usize) { io::println("{path}: unmatched closing parenthesis"); tokens.free(); out.free(); delimiters.free(); return 1; };
+            if (!consume_closer(&mut delimiters, 41u8)) { report("{path}: mismatched closing delimiter"); tokens.free(); out.free(); delimiters.free(); return 1; };
+            if (parens == 0usize) { report("{path}: unmatched closing parenthesis"); tokens.free(); out.free(); delimiters.free(); return 1; };
             put_token(&mut out, source, token, indent);
             parens -= 1usize;
             i += 1usize;
@@ -367,8 +376,8 @@ fn format_source(source: str, path: str) (String | i32) = {
         };
         if (token_is(source, token, "[")) { put_token(&mut out, source, token, indent); delimiters.push(91u8); brackets += 1usize; i += 1usize; continue; };
         if (token_is(source, token, "]")) {
-            if (!consume_closer(&mut delimiters, 93u8)) { io::println("{path}: mismatched closing delimiter"); tokens.free(); out.free(); delimiters.free(); return 1; };
-            if (brackets == 0usize) { io::println("{path}: unmatched closing bracket"); tokens.free(); out.free(); delimiters.free(); return 1; };
+            if (!consume_closer(&mut delimiters, 93u8)) { report("{path}: mismatched closing delimiter"); tokens.free(); out.free(); delimiters.free(); return 1; };
+            if (brackets == 0usize) { report("{path}: unmatched closing bracket"); tokens.free(); out.free(); delimiters.free(); return 1; };
             put_token(&mut out, source, token, indent); brackets -= 1usize; i += 1usize; continue;
         };
         if (token_is(source, token, ";")) {
@@ -410,7 +419,7 @@ fn format_source(source: str, path: str) (String | i32) = {
         i += 1usize;
     };
     if (delimiters.length != 0usize || braces != 0usize || parens != 0usize || brackets != 0usize) {
-        io::println("{path}: unclosed delimiter");
+        report("{path}: unclosed delimiter");
         tokens.free();
         out.free();
         delimiters.free();
@@ -524,13 +533,13 @@ fn is_symlink(path: str) bool = {
 
 fn process_file(path: str, check: bool, diff: bool) i32 = {
     if (is_symlink(path)) {
-        io::println("zovfmt: skipping symbolic link {path}");
+        report("zovfmt: skipping symbolic link {path}");
         return 0;
     };
     let read_result = fs::readstr(path);
     let mut original: String = match (read_result) {
         case let s: String => s,
-        case _ => { io::println("zovfmt: cannot read {path}"); return 2; },
+        case _ => { report("zovfmt: cannot read {path}"); return 2; },
     };
     let formatted_result = format_source(original.view(), path);
     let mut formatted: String = match (formatted_result) {
@@ -541,11 +550,11 @@ fn process_file(path: str, check: bool, diff: bool) i32 = {
     if (changed && diff) {
         emit_diff(path, original.view(), formatted.view());
     } else if (changed && check) {
-        io::println("would reformat {path}");
+        report("would reformat {path}");
     } else if (changed) {
         let temporary: String = path + ".zovfmt.tmp";
         if (fs::exists(temporary.view())) {
-            io::println("zovfmt: temporary path already exists: {temporary}");
+            report("zovfmt: temporary path already exists: {temporary}");
             temporary.free(); original.free(); formatted.free(); return 2;
         };
         let write_result = fs::writestr(temporary.view(), formatted.view());
@@ -555,7 +564,7 @@ fn process_file(path: str, check: bool, diff: bool) i32 = {
         };
         if (!wrote || !fs::rename(temporary.view(), path)) {
             fs::remove(temporary.view());
-            io::println("zovfmt: cannot replace {path}");
+            report("zovfmt: cannot replace {path}");
             temporary.free(); original.free(); formatted.free(); return 2;
         };
         temporary.free();
@@ -611,7 +620,7 @@ export fn main() i32 = {
             diff = true;
         } else if (arg == "--stdin-filepath") {
             if (i + 1usize >= argc) {
-                io::println("zovfmt: --stdin-filepath requires a path");
+                report("zovfmt: --stdin-filepath requires a path");
                 return 2;
             };
             i += 1usize;
@@ -622,11 +631,11 @@ export fn main() i32 = {
                 if (arg[0usize] == 45u8) { is_path = false; };
             };
             if (is_path) { file_count += 1usize; }
-            else { io::println("zovfmt: unknown option {arg}"); return 2; };
+            else { report("zovfmt: unknown option {arg}"); return 2; };
         };
         i += 1usize;
     };
-    if (check && diff) { io::println("zovfmt: choose either --check or --diff"); return 2; };
+    if (check && diff) { report("zovfmt: choose either --check or --diff"); return 2; };
     if (file_count == 0usize) {
         let input: String = read_stdin();
         let result = format_source(input.view(), stdin_filepath);
@@ -637,7 +646,7 @@ export fn main() i32 = {
         if (check || diff) {
             let changed = input.view() != output.view();
             if (changed && diff) { emit_diff("<stdin>", input.view(), output.view()); };
-            if (changed && check) { io::println("stdin would reformat"); };
+            if (changed && check) { report("stdin would reformat"); };
             output.free(); input.free();
             if (changed) { return 1; };
             return 0;
