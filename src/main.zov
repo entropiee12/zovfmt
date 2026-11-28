@@ -8,6 +8,7 @@ use <unistd.h> as u;
 use <stdio.h> as c;
 use <stdlib.h> as stdlib;
 use <sys/stat.h> as st;
+use <dirent.h> as d;
 
 type Token = struct {
     kind: u8,
@@ -1321,6 +1322,68 @@ fn process_file(path: str, check: bool, diff: bool) i32 = {
     return 0;
 };
 
+fn path_join(directory: str, name: str) String = {
+    if (directory.len == 0usize) { return "" + name; };
+    if (directory.data[directory.len - 1usize] == 47u8) { return directory + name; };
+    return directory + "/" + name;
+};
+
+fn has_zov_extension(name: str) bool = {
+    if (name.len < 4usize) { return false; };
+    return name[name.len - 4usize..name.len] == ".zov";
+};
+
+fn copy_c_name(pointer: *u8, length: usize) String = {
+    let buffer: *u8 = mem::alloc[u8](length + 1usize);
+    for (let i in 0..length) { buffer[i] = pointer[i]; };
+    buffer[length] = 0u8;
+    return String::fromowned(buffer, length, length + 1usize);
+};
+
+fn process_path(path: str, check: bool, diff: bool) i32 = {
+    if (is_symlink(path)) {
+        report("zovfmt: skipping symbolic link {path}");
+        return 0;
+    };
+    if (fs::isdir(path)) { return process_directory(path, check, diff); };
+    return process_file(path, check, diff);
+};
+
+fn process_directory(path: str, check: bool, diff: bool) i32 = {
+    let c_path: String = path + "\0";
+    let raw: nullable *d::DIR = d::opendir(c_path.view().data as *void);
+    c_path.free();
+    if (raw == null) {
+        report("zovfmt: cannot open directory {path}");
+        return 2;
+    };
+    let directory: *d::DIR = raw!;
+    let mut status: i32 = 0;
+    while (true) {
+        let entry_raw: nullable *d::dirent = d::readdir(directory);
+        if (entry_raw == null) { break; };
+        let entry: *d::dirent = entry_raw!;
+        let name_pointer: *u8 = entry.d_name as *u8;
+        let mut name_length: usize = 0usize;
+        while (name_pointer[name_length] != 0u8) { name_length += 1usize; };
+        if (name_length == 0usize) { continue; };
+        let name: String = copy_c_name(name_pointer, name_length);
+        if (name.view() == "." || name.view() == "..") { name.free(); continue; };
+        let child: String = path_join(path, name.view());
+        if (fs::isdir(child.view())) {
+            let rc = process_path(child.view(), check, diff);
+            if (rc > status) { status = rc; };
+        } else if (has_zov_extension(name.view())) {
+            let rc = process_path(child.view(), check, diff);
+            if (rc > status) { status = rc; };
+        };
+        child.free();
+        name.free();
+    };
+    d::closedir(directory);
+    return status;
+};
+
 fn read_stdin() String = {
     let mut bytes = vec::new[u8]();
     let one: [1]u8;
@@ -1355,7 +1418,7 @@ export fn main() i32 = {
             file_count += 1usize;
         } else if (arg == "--help" || arg == "-h") {
             io::println("Usage: zovfmt [--check | --diff] [--stdin-filepath PATH] [PATH ...]");
-            io::println("Format Zov source files in place, or use stdin/stdout.");
+            io::println("Format Zov source files and recursively walk directories, or use stdin/stdout.");
             return 0;
         } else if (arg == "--version") {
             io::println("zovfmt 0.1.0-dev");
@@ -1409,7 +1472,7 @@ export fn main() i32 = {
         if (arg == "--" && !positional_only) {
             positional_only = true;
         } else if (positional_only) {
-            let rc = process_file(arg, check, diff);
+            let rc = process_path(arg, check, diff);
             if (rc > status) { status = rc; };
         } else if (arg == "--stdin-filepath") {
             i += 1usize;
@@ -1421,7 +1484,7 @@ export fn main() i32 = {
                 if (arg[0usize] == 45u8) { is_option = true; };
             };
             if (!is_option) {
-                let rc = process_file(arg, check, diff);
+                let rc = process_path(arg, check, diff);
                 if (rc > status) { status = rc; };
             };
         };
