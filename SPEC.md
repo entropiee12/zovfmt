@@ -10,7 +10,7 @@ zovfmt formats Zov source into a consistent, readable style. It is a source-layo
 
 Zov is an experimental systems language with C-like syntax, ownership and borrow checking, and a C99 compiler backend. zovfmt must follow the language accepted by the Zov compiler; it must not define a competing dialect or depend on C output.
 
-The initial formatter is a standalone C99 program named `zovfmt`. It does not invoke the Zov compiler, a C compiler, a network service, or a formatter written in another language at runtime.
+The formatter executable is built from Zov source with the Zov compiler. The formatter's application logic must remain in Zov; Zov's compiler may lower that source through its C99 backend. Zov source may use the language's C interoperability for operating-system interfaces where the standard library does not yet provide an API.
 
 ## 2. Goals
 
@@ -19,7 +19,7 @@ The initial formatter is a standalone C99 program named `zovfmt`. It does not in
 - Make formatting safe to run automatically: parse or I/O failures must never leave a partially rewritten file.
 - Support editor and CI use through stdin/stdout, check mode, and diff output.
 - Cover the language features present in the Zov compiler and its test corpus.
-- Keep the implementation portable C99 with no mandatory third-party runtime dependencies.
+- Implement the formatter itself in Zov. Do not add application logic in C, Rust, Python, shell, or another implementation language. Build scripts may invoke the Zov compiler.
 
 ## 3. Non-goals for the first release
 
@@ -112,18 +112,17 @@ Never truncate the source before the formatted output is ready. A directory walk
 
 ## 9. Implementation shape
 
-Keep the first implementation small and auditable. Suggested separation:
+Keep the first implementation small and auditable. All formatter logic belongs in Zov source files. Suggested separation as the implementation grows:
 
-- `src/main.c`: argument parsing, exit status, diagnostics.
-- `src/lexer.c`: lossless tokens, comments, and source spans.
-- `src/formatter.c`: grammar-aware layout and output buffer.
-- `src/io.c`: directory traversal and safe file replacement.
-- `include/`: public or internal interfaces.
+- `src/main.zov`: argument parsing, exit status, diagnostics, and orchestration.
+- `src/lexer.zov`: lossless tokens, comments, and source spans.
+- `src/formatter.zov`: grammar-aware layout and output buffer.
+- `src/io.zov`: directory traversal and safe file replacement.
 - `tests/`: golden inputs/outputs and CLI integration fixtures.
 
-The lexer and formatter should preserve raw token slices rather than decode and re-emit literals. The formatter should use a token/grammar structure that distinguishes contexts such as type unions, expression operators, match arms, blocks, and generic delimiters. A stream of tokens with spacing heuristics alone is insufficient for reliable line breaking and comment placement.
+The lexer and formatter should preserve raw token slices rather than decode and re-emit literals. The formatter should use a token/grammar structure that distinguishes contexts such as type unions, expression operators, match arms, blocks, and generic delimiters. A stream of tokens with spacing heuristics alone is insufficient for reliable line breaking and comment placement. Use C interoperability only at explicit system or foreign-library boundaries; it must not become a second implementation of formatter behavior.
 
-Build with a conventional C99 compiler and strict warnings. The formatter should be usable as a small library API as well as a CLI if that does not complicate the initial design. Keep APIs narrow until editor integration needs them.
+Build with the Zov compiler. Keep internal modules narrow until editor integration needs them.
 
 ## 10. Testing and acceptance
 
@@ -136,7 +135,7 @@ A release candidate is acceptable only when all of these hold:
 - All valid Zov compiler fixtures used for compatibility format without loss. Use a pinned compiler revision or a clearly recorded corpus snapshot; preserve upstream attribution and license notices for any copied fixture.
 - Malformed and truncated inputs produce diagnostics and leave source files byte-for-byte unchanged.
 - `--check`, `--diff`, stdin/stdout, explicit files, directory traversal, permissions, symlinks, and multiple-file failure behavior have integration tests.
-- A clean build passes strict compiler warnings on supported macOS and Linux toolchains.
+- A clean build succeeds with the supported Zov compiler on supported macOS and Linux hosts.
 - The formatter adds no required network access and no mandatory runtime dependency.
 - Documentation states that formatting is not compilation or semantic validation.
 
@@ -152,17 +151,17 @@ Do not claim a completed implementation from passing a few hand-written examples
 
 ## 12. Current implementation status
 
-The initial C99 prototype now includes:
+The current implementation is an early Zov-source prototype. It includes:
 
 - A lossless lexical pass that retains raw token text, string/character literals, line comments, and block comments.
 - Basic whitespace and delimiter-based layout, four-space indentation, and newline normalization.
-- A CLI for in-place files, recursive directory traversal, stdin/stdout, `--check`, `--diff`, `--help`, and `--version`.
-- Same-directory temporary-file replacement with permission-bit preservation for in-place writes.
+- A CLI for explicit files, stdin/stdout, `--check`, `--diff`, `--help`, and `--version`.
+- Same-directory temporary-file replacement for in-place writes.
 
-The current layout pass is token-based. It checks lexical errors and basic delimiter balance, but it does **not** parse the complete Zov grammar, does not implement grammar-aware line wrapping, and does not load `zovfmt.toml`. Balanced but syntactically invalid input may still be reformatted. The complete syntax-corpus, comment-placement, semantic-preservation, and platform acceptance gates have not been completed. Treat this as an early prototype and review output before adopting it.
+The current layout pass is token-based. It checks lexical errors and basic delimiter balance, but it does **not** parse the complete Zov grammar, implement grammar-aware line wrapping, recurse into directories, preserve permission bits on replacement, or load `zovfmt.toml`. Balanced but syntactically invalid input may still be reformatted. The complete syntax-corpus, comment-placement, semantic-preservation, and platform acceptance gates have not been completed. Treat this as an early prototype and review output before adopting it.
 
-A strict C99 build with `-Wall -Wextra -Werror -pedantic` succeeded on the development host. This is build evidence only; it is not a test-suite or compatibility result.
+The Zov compiler successfully compiled `src/main.zov` on the development host. The compiler emitted warnings in generated C. This is build evidence only; it is not a test-suite or compatibility result.
 
 ## 13. AI assistance and authorship
 
-AI assistance was used to draft this initial specification from maintainer-provided project direction and review of the public Zov language repository. No formatter implementation is represented as complete by this document. Future code and documentation contributions should describe AI assistance accurately in their relevant commits or pull requests and receive maintainer review.
+AI assistance was used to draft this initial specification and Zov-source prototype under maintainer direction and review of the public Zov language repository. The implementation is not complete. Future code and documentation contributions should describe AI assistance accurately in their relevant commits or pull requests and receive maintainer review.
