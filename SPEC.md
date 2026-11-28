@@ -153,14 +153,14 @@ Do not claim a completed implementation from passing a few hand-written examples
 
 The current implementation is an early Zov-source prototype. It includes:
 
-- A lossless lexical pass that retains raw token text, string/character literals, line comments, and block comments.
-- Basic whitespace and delimiter-based layout, four-space indentation, and newline normalization.
+- A lossless lexer that retains raw token text, string and character literals, line comments, and block comments.
+- A syntax-validation pass for current Zov imports, type declarations and aliases, generic and receiver functions, tests, types, statements, match arms, and expressions.
 - A CLI for explicit files, stdin/stdout, `--stdin-filepath`, `--check`, `--diff`, `--help`, and `--version`; `--diff` emits one unified hunk with up to three context lines, and diagnostics are written to stderr.
 - Exclusive same-directory temporary creation with `mkstemp`, flushed writes, and atomic rename. Temporary mode follows the process umask; original file mode bits are not preserved.
 
-The current layout pass is token-based. It checks lexical errors and validates Zov string and character escapes, delimiter kinds and nesting order, preserves the raw interior text of C header imports and the spelling of numeric literals, keeps same-line comments attached, skips explicitly supplied symbolic links, emits a single-hunk unified diff, and wraps parenthesized or bracketed lists after commas once a line exceeds 100 columns. It does **not** parse the complete Zov grammar, choose grammar-aware breaks elsewhere, recurse into directories, preserve permission bits on replacement, or load `zovfmt.toml`. Balanced but syntactically invalid input may still be reformatted. The complete syntax-corpus, comment-placement, semantic-preservation, and platform acceptance gates have not been completed. Treat this as an early prototype and review output before adopting it.
+The parser is a syntax gate, not a semantic analyzer or AST printer. It rejects syntax errors before any output or in-place replacement. The layout pass remains token-based and conservative: it applies four-space indentation, validates delimiter kinds and nesting order, preserves C-header import interiors and literal spelling, keeps same-line comments attached, skips explicitly supplied symbolic links, emits a single-hunk unified diff, and wraps parenthesized or bracketed lists after commas once a line exceeds 100 columns. It does **not** yet choose grammar-aware breaks, recurse into directories, preserve original file modes, or load `zovfmt.toml`. The syntax-corpus, idempotence, comment-placement, token-preservation, semantic-preservation, and platform acceptance gates have not been completed. Treat this as an early prototype and review output before adopting it.
 
-The Zov compiler successfully compiled `src/main.zov` on the development host. The compiler emitted warnings in generated C. This is build evidence only; it is not a test-suite or compatibility result.
+The Zov compiler successfully compiled `src/main.zov` on the development host. It emitted warnings in generated C. This is build evidence only; it is not a corpus or behavior verification result.
 
 ## 13. AI assistance and authorship
 
