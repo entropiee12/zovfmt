@@ -6,6 +6,8 @@ use std::vec as vec;
 
 use <unistd.h> as u;
 use <stdio.h> as c;
+use <stdlib.h> as stdlib;
+use <sys/stat.h> as st;
 
 type Token = struct {
     kind: u8,
@@ -593,6 +595,40 @@ fn is_symlink(path: str) bool = {
     return result >= 0i64;
 };
 
+fn write_atomic(path: str, contents: str) bool = {
+    let pattern: String = path + ".zovfmt.XXXXXX";
+    let template: String = pattern + "\0";
+    let descriptor: i32 = stdlib::mkstemp(template.view().data as *void);
+    if (descriptor < 0) {
+        pattern.free(); template.free(); return false;
+    };
+    let mask: u16 = st::umask(0u16);
+    st::umask(mask);
+    let mode: u16 = 438u16 & ~mask;
+    if (st::fchmod(descriptor, mode) != 0) {
+        u::close(descriptor);
+        u::unlink(template.view().data as *void);
+        pattern.free(); template.free(); return false;
+    };
+    let raw: nullable *c::FILE = c::fdopen(descriptor, "wb");
+    if (raw == null) {
+        u::close(descriptor);
+        u::unlink(template.view().data as *void);
+        pattern.free(); template.free(); return false;
+    };
+    let stream: *c::FILE = raw!;
+    let wrote: usize = c::fwrite(contents.data as *void, 1usize, contents.len, stream);
+    let flushed: bool = c::fflush(stream) == 0;
+    let closed: bool = c::fclose(stream) == 0;
+    let mut renamed: bool = false;
+    if (wrote == contents.len && flushed && closed) {
+        renamed = fs::rename(template.view()[0..pattern.len()], path);
+    };
+    if (!renamed) { u::unlink(template.view().data as *void); };
+    pattern.free(); template.free();
+    return renamed;
+};
+
 fn process_file(path: str, check: bool, diff: bool) i32 = {
     if (is_symlink(path)) {
         report("zovfmt: skipping symbolic link {path}");
@@ -614,22 +650,10 @@ fn process_file(path: str, check: bool, diff: bool) i32 = {
     } else if (changed && check) {
         report("would reformat {path}");
     } else if (changed) {
-        let temporary: String = path + ".zovfmt.tmp";
-        if (fs::exists(temporary.view())) {
-            report("zovfmt: temporary path already exists: {temporary}");
-            temporary.free(); original.free(); formatted.free(); return 2;
-        };
-        let write_result = fs::writestr(temporary.view(), formatted.view());
-        let wrote: bool = match (write_result) {
-            case FsError => false,
-            case _ => true,
-        };
-        if (!wrote || !fs::rename(temporary.view(), path)) {
-            fs::remove(temporary.view());
+        if (!write_atomic(path, formatted.view())) {
             report("zovfmt: cannot replace {path}");
-            temporary.free(); original.free(); formatted.free(); return 2;
+            original.free(); formatted.free(); return 2;
         };
-        temporary.free();
     };
     original.free();
     formatted.free();
