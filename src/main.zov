@@ -13,6 +13,11 @@ type Token = struct {
     line: usize,
 };
 
+type SourceLine = struct {
+    start: usize,
+    end: usize,
+};
+
 fn is_space(c: u8) bool = {
     return c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8 ||
            c == 11u8 || c == 12u8;
@@ -427,27 +432,84 @@ fn format_source(source: str, path: str) (String | i32) = {
     return String::fromowned(bytes, length, capacity);
 };
 
+fn split_lines(text: str, lines: &mut vec::Vec[SourceLine]) void = {
+    let mut start: usize = 0usize;
+    let mut i: usize = 0usize;
+    while (i < text.len) {
+        if (text.data[i] == 10u8) {
+            lines.push(SourceLine{ start = start, end = i + 1usize });
+            start = i + 1usize;
+        };
+        i += 1usize;
+    };
+    if (start < text.len) {
+        lines.push(SourceLine{ start = start, end = text.len });
+    };
+};
+
+fn same_source_line(a: str, a_line: SourceLine, b: str, b_line: SourceLine) bool = {
+    if (a_line.end - a_line.start != b_line.end - b_line.start) { return false; };
+    return a[a_line.start..a_line.end] == b[b_line.start..b_line.end];
+};
+
+fn print_diff_line(prefix: str, source: str, line: SourceLine) void = {
+    io::print(prefix);
+    io::print(source[line.start..line.end]);
+    if (line.end == 0usize || source.data[line.end - 1usize] != 10u8) {
+        io::println("");
+        io::println("\\ No newline at end of file");
+    };
+};
+
 fn emit_diff(path: str, before: str, after: str) void = {
+    let mut old_lines = vec::new[SourceLine]();
+    let mut new_lines = vec::new[SourceLine]();
+    split_lines(before, &mut old_lines);
+    split_lines(after, &mut new_lines);
+    let mut prefix: usize = 0usize;
+    while (prefix < old_lines.length && prefix < new_lines.length &&
+           same_source_line(before, old_lines.get(prefix), after, new_lines.get(prefix))) {
+        prefix += 1usize;
+    };
+    let mut suffix: usize = 0usize;
+    while (suffix < old_lines.length - prefix && suffix < new_lines.length - prefix &&
+           same_source_line(before, old_lines.get(old_lines.length - 1usize - suffix),
+                            after, new_lines.get(new_lines.length - 1usize - suffix))) {
+        suffix += 1usize;
+    };
+    let old_change_end = old_lines.length - suffix;
+    let new_change_end = new_lines.length - suffix;
+    let mut old_context_start: usize = 0usize;
+    if (prefix > 3usize) { old_context_start = prefix - 3usize; };
+    let new_context_start = old_context_start;
+    let mut old_context_end = old_change_end + 3usize;
+    if (old_context_end > old_lines.length) { old_context_end = old_lines.length; };
+    let mut new_context_end = new_change_end + 3usize;
+    if (new_context_end > new_lines.length) { new_context_end = new_lines.length; };
+    let old_count = old_context_end - old_context_start;
+    let new_count = new_context_end - new_context_start;
+    let mut old_start = old_context_start + 1usize;
+    if (old_count == 0usize) { old_start = old_context_start; };
+    let mut new_start = new_context_start + 1usize;
+    if (new_count == 0usize) { new_start = new_context_start; };
+
     io::println("--- {path}");
     io::println("+++ {path} (formatted)");
-    let mut i: usize = 0usize;
-    while (i < before.len) {
-        let start = i;
-        while (i < before.len && before.data[i] != 10u8) { i += 1usize; };
-        if (i < before.len) { i += 1usize; };
-        io::print("-");
-        io::print(before[start..i]);
-        if (i == before.len && (i == 0usize || before.data[i - 1usize] != 10u8)) { io::println(""); };
+    io::println("@@ -{old_start},{old_count} +{new_start},{new_count} @@");
+    for (let i in old_context_start..prefix) {
+        print_diff_line(" ", before, old_lines.get(i));
     };
-    i = 0usize;
-    while (i < after.len) {
-        let start = i;
-        while (i < after.len && after.data[i] != 10u8) { i += 1usize; };
-        if (i < after.len) { i += 1usize; };
-        io::print("+");
-        io::print(after[start..i]);
-        if (i == after.len && (i == 0usize || after.data[i - 1usize] != 10u8)) { io::println(""); };
+    for (let i in prefix..old_change_end) {
+        print_diff_line("-", before, old_lines.get(i));
     };
+    for (let i in prefix..new_change_end) {
+        print_diff_line("+", after, new_lines.get(i));
+    };
+    for (let i in new_change_end..new_context_end) {
+        print_diff_line(" ", after, new_lines.get(i));
+    };
+    old_lines.free();
+    new_lines.free();
 };
 
 fn process_file(path: str, check: bool, diff: bool) i32 = {
