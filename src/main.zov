@@ -401,6 +401,8 @@ fn format_source(source: str, path: str) (String | i32) = {
             put_token(&mut out, source, token, indent, &mut continuation);
             if (next_exists && token_is(source, next, "else")) {
                 out.push(32u8);
+            } else if (next_exists && next.kind == 5u8) {
+                out.push(32u8);
             } else if (next_exists && (token_is(source, next, ";") || token_is(source, next, ",") ||
                                        token_is(source, next, ")") || token_is(source, next, "]"))) {
             } else {
@@ -707,7 +709,7 @@ export fn main() i32 = {
         };
         if (check || diff) {
             let changed = input.view() != output.view();
-            if (changed && diff) { emit_diff("<stdin>", input.view(), output.view()); };
+            if (changed && diff) { emit_diff(stdin_filepath, input.view(), output.view()); };
             if (changed && check) { report("stdin would reformat"); };
             output.free(); input.free();
             if (changed) { return 1; };
