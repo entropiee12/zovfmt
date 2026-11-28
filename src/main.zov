@@ -48,6 +48,21 @@ fn is_hex(c: u8) bool = {
     return is_digit(c) || (c >= 65u8 && c <= 70u8) || (c >= 97u8 && c <= 102u8);
 };
 
+fn escape_width(source: str, index: usize) usize = {
+    if (index + 1usize >= source.len) { return 0usize; };
+    let escaped = source.data[index + 1usize];
+    if (escaped == 110u8 || escaped == 116u8 || escaped == 114u8 || escaped == 48u8 ||
+        escaped == 92u8 || escaped == 34u8 || escaped == 39u8 || escaped == 123u8) {
+        return 2usize;
+    };
+    if (escaped == 120u8 && index + 3usize < source.len) {
+        if (is_hex(source.data[index + 2usize])) {
+            if (is_hex(source.data[index + 3usize])) { return 4usize; };
+        };
+    };
+    return 0usize;
+};
+
 fn exponent_starts(source: str, index: usize) bool = {
     if (index >= source.len) { return false; };
     let marker = source.data[index];
@@ -113,17 +128,41 @@ fn lex(source: str, tokens: &mut vec::Vec[Token], path: str) bool = {
             let quote = c;
             i += 1usize;
             let mut closed = false;
-            while (i < source.len) {
-                if (source.data[i] == 92u8) {
-                    if (i + 1usize < source.len) { i += 2usize; } else { i += 1usize; };
-                } else if (source.data[i] == quote) {
-                    i += 1usize;
-                    closed = true;
-                    break;
-                } else if (source.data[i] == 10u8 && quote == 34u8) {
-                    break;
-                } else {
-                    i += 1usize;
+            if (quote == 39u8) {
+                if (i < source.len && source.data[i] != 10u8) {
+                    if (source.data[i] == 92u8) {
+                        let width = escape_width(source, i);
+                        if (width == 0usize) {
+                            report("{path}:{start_line}: invalid character escape");
+                            return false;
+                        };
+                        i += width;
+                    } else {
+                        i += 1usize;
+                    };
+                    if (i < source.len && source.data[i] == quote) {
+                        i += 1usize;
+                        closed = true;
+                    };
+                };
+            } else {
+                while (i < source.len) {
+                    if (source.data[i] == quote) {
+                        i += 1usize;
+                        closed = true;
+                        break;
+                    } else if (source.data[i] == 10u8) {
+                        break;
+                    } else if (source.data[i] == 92u8) {
+                        let width = escape_width(source, i);
+                        if (width == 0usize) {
+                            report("{path}:{start_line}: invalid string escape");
+                            return false;
+                        };
+                        i += width;
+                    } else {
+                        i += 1usize;
+                    };
                 };
             };
             if (!closed) {
