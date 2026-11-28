@@ -1,30 +1,34 @@
 # zovfmt
 
-**Status:** Early C99 prototype. The formatter is not production-ready.
+**Status:** Early development prototype. The formatter is written in Zov and is not production-ready.
 
-zovfmt is a source formatter for the [Zov programming language](https://github.com/entropiee12/zov). It preserves token spelling and comments while normalizing basic whitespace and block layout.
-
-See [SPEC.md](SPEC.md) for the design and acceptance requirements. The first implementation is intentionally a prototype: full grammar validation, line wrapping, configuration files, and broad syntax-corpus coverage remain to be done.
+zovfmt formats source files for the [Zov programming language](https://github.com/entropiee12/zov). Its application logic, lexer, layout pass, and command-line interface are implemented in `src/main.zov`. System calls needed for stdin use Zov's C interoperability; there is no C implementation of zovfmt.
 
 ## Build
 
-Requires a C99 compiler and Make.
+Install the Zov compiler and run:
 
 ```sh
 make
 ```
 
+To select a compiler that is not on `PATH`:
+
+```sh
+make ZOV=/path/to/zov
+```
+
 ## Use
 
 ```sh
-./zovfmt file.zov       # format in place
+./zovfmt file.zov
 ./zovfmt --check file.zov
 ./zovfmt --diff file.zov
-cat file.zov | ./zovfmt --stdin-filepath file.zov
+cat file.zov | ./zovfmt
 ```
 
-With no path, zovfmt reads standard input and writes to standard output. Directory arguments are traversed recursively for `.zov` files.
+With no path, zovfmt reads standard input and writes formatted output to standard output. Explicit file paths are formatted in place.
 
-The prototype does not yet implement every item in SPEC.md. In particular, its layout pass is token-based and does not validate the full Zov grammar. Review changes before using it on important source files.
+This prototype performs lossless token lexing and basic whitespace and block layout. It does not yet parse the complete Zov grammar, wrap long lines, recurse into directories, preserve file permission bits during atomic replacement, or pass the specification's syntax-corpus and safety gates. Its lexer is not a substitute for compilation. Review changes before formatting important files.
 
-AI assistance was used to draft the specification and implementation under maintainer direction. The code is an early prototype and has not completed the specification's compatibility or safety gates.
+AI assistance was used to draft the initial design and implementation under maintainer direction. The implementation remains an early prototype and has not completed the specification's compatibility or safety gates.
