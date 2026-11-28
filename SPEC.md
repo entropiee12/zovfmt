@@ -155,7 +155,7 @@ The current implementation is an early Zov-source prototype. It includes:
 
 - A lossless lexical pass that retains raw token text, string/character literals, line comments, and block comments.
 - Basic whitespace and delimiter-based layout, four-space indentation, and newline normalization.
-- A CLI for explicit files, stdin/stdout, `--stdin-filepath`, `--check`, `--diff`, `--help`, and `--version`; `--diff` emits one unified hunk with up to three context lines.
+- A CLI for explicit files, stdin/stdout, `--stdin-filepath`, `--check`, `--diff`, `--help`, and `--version`; `--diff` emits one unified hunk with up to three context lines, and diagnostics are written to stderr.
 - Same-directory temporary-file replacement for in-place writes.
 
 The current layout pass is token-based. It checks lexical errors and validates delimiter kinds and nesting order, preserves the raw interior text of C header imports and the spelling of numeric literals, keeps same-line comments attached, skips explicitly supplied symbolic links, and emits a single-hunk unified diff, but it does **not** parse the complete Zov grammar, implement grammar-aware line wrapping, recurse into directories, preserve permission bits on replacement, or load `zovfmt.toml`. Balanced but syntactically invalid input may still be reformatted. The complete syntax-corpus, comment-placement, semantic-preservation, and platform acceptance gates have not been completed. Treat this as an early prototype and review output before adopting it.
