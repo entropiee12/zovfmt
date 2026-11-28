@@ -26,6 +26,29 @@ fn is_ident(c: u8) bool = {
     return is_ident_start(c) || (c >= 48u8 && c <= 57u8);
 };
 
+fn is_digit(c: u8) bool = {
+    return c >= 48u8 && c <= 57u8;
+};
+
+fn is_hex(c: u8) bool = {
+    return is_digit(c) || (c >= 65u8 && c <= 70u8) || (c >= 97u8 && c <= 102u8);
+};
+
+fn exponent_starts(source: str, index: usize) bool = {
+    if (index >= source.len) { return false; };
+    let marker = source.data[index];
+    if (marker != 69u8 && marker != 101u8) { return false; };
+    if (index + 1usize >= source.len) { return false; };
+    let next = source.data[index + 1usize];
+    if (is_digit(next)) { return true; };
+    if (next == 43u8 || next == 45u8) {
+        if (index + 2usize < source.len) {
+            return is_digit(source.data[index + 2usize]);
+        };
+    };
+    return false;
+};
+
 fn token_is(source: str, token: Token, text: str) bool = {
     if (token.end - token.start != text.len) { return false; };
     return source[token.start..token.end] == text;
@@ -37,7 +60,7 @@ fn is_word(tokens: &vec::Vec[Token], index: usize) bool = {
     return t.kind == 1u8 || t.kind == 2u8;
 };
 
-fn lex(source: str, tokens: &mut vec::Vec[Token]) bool = {
+fn lex(source: str, tokens: &mut vec::Vec[Token], path: str) bool = {
     let mut i: usize = 0usize;
     let mut line: usize = 1usize;
     while (i < source.len) {
@@ -68,7 +91,7 @@ fn lex(source: str, tokens: &mut vec::Vec[Token]) bool = {
                 i += 1usize;
             };
             if (!closed) {
-                io::println("zovfmt: unterminated block comment at line {start_line}");
+                io::println("{path}:{start_line}: unterminated block comment");
                 return false;
             };
         } else if (c == 34u8 || c == 39u8) {
@@ -90,7 +113,7 @@ fn lex(source: str, tokens: &mut vec::Vec[Token]) bool = {
                 };
             };
             if (!closed) {
-                io::println("zovfmt: unterminated literal at line {start_line}");
+                io::println("{path}:{start_line}: unterminated literal");
                 return false;
             };
         } else if (is_ident_start(c)) {
@@ -99,20 +122,39 @@ fn lex(source: str, tokens: &mut vec::Vec[Token]) bool = {
             while (i < source.len && is_ident(source.data[i])) { i += 1usize; };
         } else if (c >= 48u8 && c <= 57u8) {
             kind = 2u8;
-            i += 1usize;
-            while (i < source.len && is_ident(source.data[i])) { i += 1usize; };
-            while (i < source.len && source.data[i] == 46u8 &&
-                   !(i + 1usize < source.len && source.data[i + 1usize] == 46u8) &&
-                   i + 1usize < source.len && source.data[i + 1usize] >= 48u8 &&
-                   source.data[i + 1usize] <= 57u8) {
-                i += 1usize;
-                while (i < source.len && is_ident(source.data[i])) { i += 1usize; };
+            let mut hexadecimal: bool = false;
+            if (c == 48u8 && i + 1usize < source.len) {
+                if (source.data[i + 1usize] == 120u8 || source.data[i + 1usize] == 88u8) {
+                    hexadecimal = true;
+                    i += 2usize;
+                };
             };
+            if (hexadecimal) {
+                while (i < source.len && (is_hex(source.data[i]) || source.data[i] == 95u8)) { i += 1usize; };
+            } else {
+                while (i < source.len && (is_digit(source.data[i]) || source.data[i] == 95u8)) { i += 1usize; };
+            };
+            if (!hexadecimal && i < source.len && source.data[i] == 46u8) {
+                if (i + 1usize < source.len && source.data[i + 1usize] != 46u8 &&
+                    is_digit(source.data[i + 1usize])) {
+                    i += 1usize;
+                    while (i < source.len && (is_digit(source.data[i]) || source.data[i] == 95u8)) { i += 1usize; };
+                };
+            };
+            if (!hexadecimal && exponent_starts(source, i)) {
+                i += 1usize;
+                if (source.data[i] == 43u8 || source.data[i] == 45u8) { i += 1usize; };
+                while (i < source.len && (is_digit(source.data[i]) || source.data[i] == 95u8)) { i += 1usize; };
+            };
+            while (i < source.len && is_ident(source.data[i])) { i += 1usize; };
         } else {
             i += 1usize;
             if (i < source.len) {
                 let pair: str = source[start..i + 1usize];
-                if (pair == "::" || pair == "=>" || pair == ".." || pair == "==" ||
+                if (pair == "<<" || pair == ">>") {
+                    i += 1usize;
+                    if (i < source.len && source.data[i] == 61u8) { i += 1usize; };
+                } else if (pair == "::" || pair == "=>" || pair == ".." || pair == "==" ||
                     pair == "!=" || pair == "<=" || pair == ">=" || pair == "&&" ||
                     pair == "||" || pair == "+=" || pair == "-=" || pair == "*=" ||
                     pair == "/=" || pair == "%=" || pair == "&=" || pair == "|=" ||
@@ -134,7 +176,7 @@ fn lex(source: str, tokens: &mut vec::Vec[Token]) bool = {
                   c == 42u8 || c == 47u8 || c == 37u8 || c == 38u8 || c == 124u8 ||
                   c == 94u8 || c == 60u8 || c == 62u8 || c == 33u8 || c == 63u8 ||
                   c == 126u8)) {
-                io::println("zovfmt: unsupported character at line {start_line}");
+                io::println("{path}:{start_line}: unsupported character");
                 return false;
             };
         };
@@ -170,7 +212,8 @@ fn binary_op(source: str, token: Token) bool = {
            t == "=+" || t == "=-" || t == "=*" || t == "=/" || t == "=%" ||
            t == "=&" || t == "=|" || t == "=^" || t == "+=" || t == "-=" ||
            t == "*=" || t == "/=" || t == "%=" || t == "&=" || t == "|=" ||
-           t == "^=" || t == "<<" || t == ">>" || t == "=>" || t == "orelse";
+           t == "^=" || t == "<<" || t == ">>" || t == "<<=" || t == ">>=" ||
+           t == "=>" || t == "orelse";
 };
 
 fn control_word(source: str, token: Token) bool = {
@@ -189,13 +232,14 @@ fn consume_closer(delimiters: &mut vec::Vec[u8], closer: u8) bool = {
     return true;
 };
 
-fn format_source(source: str) (String | i32) = {
+fn format_source(source: str, path: str) (String | i32) = {
     let mut tokens = vec::new[Token]();
     let mut out = vec::new[u8]();
     let mut delimiters = vec::new[u8]();
-    if (!lex(source, &mut tokens)) {
+    if (!lex(source, &mut tokens, path)) {
         tokens.free();
         out.free();
+        delimiters.free();
         return 1;
     };
     let mut i: usize = 0usize;
@@ -203,19 +247,57 @@ fn format_source(source: str) (String | i32) = {
     let mut braces: usize = 0usize;
     let mut parens: usize = 0usize;
     let mut brackets: usize = 0usize;
+    let mut c_header: bool = false;
+    let mut header_offset: usize = 0usize;
     while (i < tokens.length) {
         let token = tokens.get(i);
         let next_exists: bool = i + 1usize < tokens.length;
         let mut next: Token = Token{ kind = 0u8, start = 0usize, end = 0usize, line = 0usize };
         if (next_exists) { next = tokens.get(i + 1usize); };
+        if (c_header) {
+            append_bytes(&mut out, source[header_offset..token.start]);
+            put_token(&mut out, source, token, indent);
+            header_offset = token.end;
+            if (token_is(source, token, ">")) {
+                c_header = false;
+                if (next_exists && token_is(source, next, "as")) { out.push(32u8); };
+            };
+            i += 1usize;
+            continue;
+        };
+        if (token_is(source, token, "<") && i > 0usize) {
+            let previous = tokens.get(i - 1usize);
+            if (token_is(source, previous, "use")) {
+                if (out.length > 0usize && out.data![out.length - 1usize] != 32u8 &&
+                    out.data![out.length - 1usize] != 10u8) { out.push(32u8); };
+                put_token(&mut out, source, token, indent);
+                c_header = true;
+                header_offset = token.end;
+                i += 1usize;
+                continue;
+            };
+        };
         if (token.kind == 5u8) {
             if (out.length > 0usize && out.data![out.length - 1usize] != 10u8 &&
                 out.data![out.length - 1usize] != 32u8) { out.push(32u8); };
             put_token(&mut out, source, token, indent);
             let comment: str = source[token.start..token.end];
+            let mut line_comment: bool = false;
             if (comment.len >= 2usize) {
-                if (comment[1usize] == 47u8) { ensure_newline(&mut out, false); };
-                if (comment[1usize] == 42u8) { ensure_newline(&mut out, false); };
+                if (comment[1usize] == 47u8) { line_comment = true; };
+            };
+            let mut multiline_comment: bool = false;
+            let mut comment_index: usize = 0usize;
+            while (comment_index < comment.len) {
+                if (comment[comment_index] == 10u8) { multiline_comment = true; };
+                comment_index += 1usize;
+            };
+            if (line_comment || multiline_comment) {
+                ensure_newline(&mut out, false);
+            } else if (next_exists && next.line == token.line) {
+                out.push(32u8);
+            } else {
+                ensure_newline(&mut out, false);
             };
             i += 1usize;
             continue;
@@ -227,7 +309,7 @@ fn format_source(source: str) (String | i32) = {
             delimiters.push(123u8);
             if (next_exists && token_is(source, next, "}")) {
                 if (!consume_closer(&mut delimiters, 125u8)) {
-                    io::println("zovfmt: mismatched closing delimiter");
+                    io::println("{path}: mismatched closing delimiter");
                     tokens.free(); out.free(); delimiters.free(); return 1;
                 };
                 append_bytes(&mut out, "}");
@@ -241,8 +323,8 @@ fn format_source(source: str) (String | i32) = {
             continue;
         };
         if (token_is(source, token, "}")) {
-            if (!consume_closer(&mut delimiters, 125u8)) { io::println("zovfmt: mismatched closing delimiter"); tokens.free(); out.free(); delimiters.free(); return 1; };
-            if (braces == 0usize) { io::println("zovfmt: unmatched closing brace"); tokens.free(); out.free(); delimiters.free(); return 1; };
+            if (!consume_closer(&mut delimiters, 125u8)) { io::println("{path}: mismatched closing delimiter"); tokens.free(); out.free(); delimiters.free(); return 1; };
+            if (braces == 0usize) { io::println("{path}: unmatched closing brace"); tokens.free(); out.free(); delimiters.free(); return 1; };
             braces -= 1usize;
             if (indent > 0usize) { indent -= 1usize; };
             ensure_newline(&mut out, false);
@@ -271,8 +353,8 @@ fn format_source(source: str) (String | i32) = {
             continue;
         };
         if (token_is(source, token, ")")) {
-            if (!consume_closer(&mut delimiters, 41u8)) { io::println("zovfmt: mismatched closing delimiter"); tokens.free(); out.free(); delimiters.free(); return 1; };
-            if (parens == 0usize) { io::println("zovfmt: unmatched closing parenthesis"); tokens.free(); out.free(); delimiters.free(); return 1; };
+            if (!consume_closer(&mut delimiters, 41u8)) { io::println("{path}: mismatched closing delimiter"); tokens.free(); out.free(); delimiters.free(); return 1; };
+            if (parens == 0usize) { io::println("{path}: unmatched closing parenthesis"); tokens.free(); out.free(); delimiters.free(); return 1; };
             put_token(&mut out, source, token, indent);
             parens -= 1usize;
             i += 1usize;
@@ -280,8 +362,8 @@ fn format_source(source: str) (String | i32) = {
         };
         if (token_is(source, token, "[")) { put_token(&mut out, source, token, indent); delimiters.push(91u8); brackets += 1usize; i += 1usize; continue; };
         if (token_is(source, token, "]")) {
-            if (!consume_closer(&mut delimiters, 93u8)) { io::println("zovfmt: mismatched closing delimiter"); tokens.free(); out.free(); delimiters.free(); return 1; };
-            if (brackets == 0usize) { io::println("zovfmt: unmatched closing bracket"); tokens.free(); out.free(); delimiters.free(); return 1; };
+            if (!consume_closer(&mut delimiters, 93u8)) { io::println("{path}: mismatched closing delimiter"); tokens.free(); out.free(); delimiters.free(); return 1; };
+            if (brackets == 0usize) { io::println("{path}: unmatched closing bracket"); tokens.free(); out.free(); delimiters.free(); return 1; };
             put_token(&mut out, source, token, indent); brackets -= 1usize; i += 1usize; continue;
         };
         if (token_is(source, token, ";")) {
@@ -323,7 +405,7 @@ fn format_source(source: str) (String | i32) = {
         i += 1usize;
     };
     if (delimiters.length != 0usize || braces != 0usize || parens != 0usize || brackets != 0usize) {
-        io::println("zovfmt: unclosed delimiter");
+        io::println("{path}: unclosed delimiter");
         tokens.free();
         out.free();
         delimiters.free();
@@ -374,10 +456,10 @@ fn process_file(path: str, check: bool, diff: bool) i32 = {
         case let s: String => s,
         case _ => { io::println("zovfmt: cannot read {path}"); return 2; },
     };
-    let formatted_result = format_source(original.view());
+    let formatted_result = format_source(original.view(), path);
     let mut formatted: String = match (formatted_result) {
         case let s: String => s,
-        case _ => { io::println("zovfmt: cannot format {path}"); original.free(); return 2; },
+        case _ => { original.free(); return 2; },
     };
     let changed: bool = original.view() != formatted.view();
     if (changed && diff) {
@@ -430,6 +512,7 @@ export fn main() i32 = {
     let argc = env::argscount();
     let mut check: bool = false;
     let mut diff: bool = false;
+    let mut stdin_filepath: str = "<stdin>";
     let mut file_count: usize = 0usize;
     let mut positional_only: bool = false;
     let mut i: usize = 1usize;
@@ -440,7 +523,7 @@ export fn main() i32 = {
         } else if (positional_only) {
             file_count += 1usize;
         } else if (arg == "--help" || arg == "-h") {
-            io::println("Usage: zovfmt [--check | --diff] [PATH ...]");
+            io::println("Usage: zovfmt [--check | --diff] [--stdin-filepath PATH] [PATH ...]");
             io::println("Format Zov source files in place, or use stdin/stdout.");
             return 0;
         } else if (arg == "--version") {
@@ -450,6 +533,13 @@ export fn main() i32 = {
             check = true;
         } else if (arg == "--diff") {
             diff = true;
+        } else if (arg == "--stdin-filepath") {
+            if (i + 1usize >= argc) {
+                io::println("zovfmt: --stdin-filepath requires a path");
+                return 2;
+            };
+            i += 1usize;
+            stdin_filepath = env::argat(i);
         } else {
             let mut is_path: bool = true;
             if (arg.len > 0usize) {
@@ -463,7 +553,7 @@ export fn main() i32 = {
     if (check && diff) { io::println("zovfmt: choose either --check or --diff"); return 2; };
     if (file_count == 0usize) {
         let input: String = read_stdin();
-        let result = format_source(input.view());
+        let result = format_source(input.view(), stdin_filepath);
         let output: String = match (result) {
             case let s: String => s,
             case _ => { input.free(); return 2; },
@@ -490,6 +580,8 @@ export fn main() i32 = {
         } else if (positional_only) {
             let rc = process_file(arg, check, diff);
             if (rc > status) { status = rc; };
+        } else if (arg == "--stdin-filepath") {
+            i += 1usize;
         } else if (arg == "--check" || arg == "--diff" || arg == "--version" ||
             arg == "--help" || arg == "-h") {
         } else {
