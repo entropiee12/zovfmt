@@ -512,7 +512,21 @@ fn emit_diff(path: str, before: str, after: str) void = {
     new_lines.free();
 };
 
+fn is_symlink(path: str) bool = {
+    let path_buffer: *u8 = mem::alloc[u8](path.len + 1usize);
+    for (let i in 0..path.len) { path_buffer[i] = path.data[i]; };
+    path_buffer[path.len] = 0u8;
+    let target: [1]u8;
+    let result = u::readlink(path_buffer as *void, (&target[0usize]) as *void, 1usize);
+    mem::freeptr[u8](path_buffer);
+    return result >= 0i64;
+};
+
 fn process_file(path: str, check: bool, diff: bool) i32 = {
+    if (is_symlink(path)) {
+        io::println("zovfmt: skipping symbolic link {path}");
+        return 0;
+    };
     let read_result = fs::readstr(path);
     let mut original: String = match (read_result) {
         case let s: String => s,
