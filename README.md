@@ -30,7 +30,7 @@ cat file.zov | ./zovfmt --stdin-filepath file.zov
 
 With no path, zovfmt reads standard input and writes formatted output to standard output. `--stdin-filepath` supplies the filename shown in stdin diagnostics. Explicit regular files are formatted in place; symbolic links are reported and skipped.
 
-Formatted source and diff output go to standard output. Diagnostics and `--check` notices go to standard error.
+Formatted source and diff output go to standard output. Diagnostics include source line and column where available; diagnostics and `--check` notices go to standard error.
 
 This prototype performs lossless token lexing, validates delimiter types and nesting order, checks Zov string and character escapes, preserves numeric spelling and raw C header import paths, keeps same-line comments attached, skips explicitly supplied symbolic links, and prints a single-hunk unified diff in `--diff` mode. It breaks parenthesized and bracketed lists after commas when their line passes 100 columns; it does not yet parse the complete Zov grammar or choose grammar-aware breaks elsewhere. Recursive directory formatting, permission preservation during atomic replacement, and the specification's syntax-corpus and safety gates also remain outstanding. Its lexer is not a substitute for compilation. Review changes before formatting important files.
 
