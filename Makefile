@@ -1,16 +1,12 @@
-CC ?= cc
-CFLAGS ?= -std=c99 -Wall -Wextra -Werror -pedantic -O2
-CPPFLAGS ?= -Iinclude
-
-SOURCES = src/main.c src/formatter.c
-OBJECTS = $(SOURCES:.c=.o)
+ZOV ?= zov
+OUTPUT ?= zovfmt
 
 .PHONY: all clean
 
-all: zovfmt
+all: $(OUTPUT)
 
-zovfmt: $(OBJECTS)
-	$(CC) $(CFLAGS) -o $@ $(OBJECTS)
+$(OUTPUT): src/main.zov
+	$(ZOV) src/main.zov -o $(OUTPUT)
 
 clean:
-	rm -f $(OBJECTS) zovfmt
+	rm -f $(OUTPUT)
