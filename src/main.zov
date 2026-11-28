@@ -178,9 +178,21 @@ fn control_word(source: str, token: Token) bool = {
            token_is(source, token, "for") || token_is(source, token, "match");
 };
 
+fn consume_closer(delimiters: &mut vec::Vec[u8], closer: u8) bool = {
+    if (delimiters.length == 0usize) { return false; };
+    let opener = delimiters.data![delimiters.length - 1usize];
+    let matches = (opener == 40u8 && closer == 41u8) ||
+                  (opener == 91u8 && closer == 93u8) ||
+                  (opener == 123u8 && closer == 125u8);
+    if (!matches) { return false; };
+    delimiters.length -= 1usize;
+    return true;
+};
+
 fn format_source(source: str) (String | i32) = {
     let mut tokens = vec::new[Token]();
     let mut out = vec::new[u8]();
+    let mut delimiters = vec::new[u8]();
     if (!lex(source, &mut tokens)) {
         tokens.free();
         out.free();
@@ -212,7 +224,12 @@ fn format_source(source: str) (String | i32) = {
             if (out.length > 0usize && out.data![out.length - 1usize] != 10u8 &&
                 out.data![out.length - 1usize] != 32u8) { out.push(32u8); };
             put_token(&mut out, source, token, indent);
+            delimiters.push(123u8);
             if (next_exists && token_is(source, next, "}")) {
+                if (!consume_closer(&mut delimiters, 125u8)) {
+                    io::println("zovfmt: mismatched closing delimiter");
+                    tokens.free(); out.free(); delimiters.free(); return 1;
+                };
                 append_bytes(&mut out, "}");
                 i += 2usize;
                 continue;
@@ -224,7 +241,8 @@ fn format_source(source: str) (String | i32) = {
             continue;
         };
         if (token_is(source, token, "}")) {
-            if (braces == 0usize) { io::println("zovfmt: unmatched closing brace"); tokens.free(); out.free(); return 1; };
+            if (!consume_closer(&mut delimiters, 125u8)) { io::println("zovfmt: mismatched closing delimiter"); tokens.free(); out.free(); delimiters.free(); return 1; };
+            if (braces == 0usize) { io::println("zovfmt: unmatched closing brace"); tokens.free(); out.free(); delimiters.free(); return 1; };
             braces -= 1usize;
             if (indent > 0usize) { indent -= 1usize; };
             ensure_newline(&mut out, false);
@@ -247,20 +265,23 @@ fn format_source(source: str) (String | i32) = {
                     out.data![out.length - 1usize] != 10u8) { out.push(32u8); };
             };
             put_token(&mut out, source, token, indent);
+            delimiters.push(40u8);
             parens += 1usize;
             i += 1usize;
             continue;
         };
         if (token_is(source, token, ")")) {
-            if (parens == 0usize) { io::println("zovfmt: unmatched closing parenthesis"); tokens.free(); out.free(); return 1; };
+            if (!consume_closer(&mut delimiters, 41u8)) { io::println("zovfmt: mismatched closing delimiter"); tokens.free(); out.free(); delimiters.free(); return 1; };
+            if (parens == 0usize) { io::println("zovfmt: unmatched closing parenthesis"); tokens.free(); out.free(); delimiters.free(); return 1; };
             put_token(&mut out, source, token, indent);
             parens -= 1usize;
             i += 1usize;
             continue;
         };
-        if (token_is(source, token, "[")) { put_token(&mut out, source, token, indent); brackets += 1usize; i += 1usize; continue; };
+        if (token_is(source, token, "[")) { put_token(&mut out, source, token, indent); delimiters.push(91u8); brackets += 1usize; i += 1usize; continue; };
         if (token_is(source, token, "]")) {
-            if (brackets == 0usize) { io::println("zovfmt: unmatched closing bracket"); tokens.free(); out.free(); return 1; };
+            if (!consume_closer(&mut delimiters, 93u8)) { io::println("zovfmt: mismatched closing delimiter"); tokens.free(); out.free(); delimiters.free(); return 1; };
+            if (brackets == 0usize) { io::println("zovfmt: unmatched closing bracket"); tokens.free(); out.free(); delimiters.free(); return 1; };
             put_token(&mut out, source, token, indent); brackets -= 1usize; i += 1usize; continue;
         };
         if (token_is(source, token, ";")) {
@@ -301,10 +322,11 @@ fn format_source(source: str) (String | i32) = {
         put_token(&mut out, source, token, indent);
         i += 1usize;
     };
-    if (braces != 0usize || parens != 0usize || brackets != 0usize) {
+    if (delimiters.length != 0usize || braces != 0usize || parens != 0usize || brackets != 0usize) {
         io::println("zovfmt: unclosed delimiter");
         tokens.free();
         out.free();
+        delimiters.free();
         return 1;
     };
     while (out.length > 0usize && out.data![out.length - 1usize] == 10u8) {
@@ -319,6 +341,7 @@ fn format_source(source: str) (String | i32) = {
     out.cap = 0usize;
     out.free();
     tokens.free();
+    delimiters.free();
     return String::fromowned(bytes, length, capacity);
 };
 
