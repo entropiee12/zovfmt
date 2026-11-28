@@ -22,6 +22,12 @@ type SourceLine = struct {
     end: usize,
 };
 
+type Parser = struct {
+    index: usize,
+    failed: bool,
+    path: str,
+};
+
 fn report[T](message: T) void = {
     let output = "" + message;
     let view: str = output.view();
@@ -243,6 +249,626 @@ fn lex(source: str, tokens: &mut vec::Vec[Token], path: str) bool = {
     return true;
 };
 
+fn parser_skip_comments(_source: str, tokens: &vec::Vec[Token], parser: &mut Parser) void = {
+    while (parser.index < tokens.length) {
+        let token = tokens.get(parser.index);
+        if (token.kind == 5u8) { parser.index += 1usize; }
+        else { break; };
+    };
+};
+
+fn parser_peek(source: str, tokens: &vec::Vec[Token], parser: &mut Parser) Token = {
+    parser_skip_comments(source, tokens, parser);
+    if (parser.index < tokens.length) { return tokens.get(parser.index); };
+    return Token{ kind = 0u8, start = source.len, end = source.len, line = 1usize, column = 1usize };
+};
+
+fn parser_at(source: str, tokens: &vec::Vec[Token], parser: &mut Parser, text: str) bool = {
+    let token = parser_peek(source, tokens, parser);
+    return token.kind != 0u8 && token_is(source, token, text);
+};
+
+fn parser_take(source: str, tokens: &vec::Vec[Token], parser: &mut Parser, text: str) bool = {
+    if (!parser_at(source, tokens, parser, text)) { return false; };
+    parser.index += 1usize;
+    return true;
+};
+
+fn parser_error(source: str, tokens: &vec::Vec[Token], parser: &mut Parser, message: str) void = {
+    if (parser.failed) { return; };
+    let token = parser_peek(source, tokens, parser);
+    report("{parser.path}:{token.line}:{token.column}: syntax error: {message}");
+    parser.failed = true;
+};
+
+fn parser_expect(source: str, tokens: &vec::Vec[Token], parser: &mut Parser, text: str) bool = {
+    if (parser_take(source, tokens, parser, text)) { return true; };
+    parser_error(source, tokens, parser, "expected required token");
+    return false;
+};
+
+fn parser_is_reserved(source: str, token: Token) bool = {
+    let t: str = source[token.start..token.end];
+    return t == "fn" || t == "let" || t == "mut" || t == "type" || t == "struct" ||
+           t == "enum" || t == "match" || t == "case" || t == "if" || t == "else" ||
+           t == "for" || t == "while" || t == "return" || t == "break" ||
+           t == "continue" || t == "defer" || t == "use" || t == "as" ||
+           t == "export" || t == "nullable" || t == "null" || t == "true" ||
+           t == "false" || t == "resource" || t == "in" || t == "test" ||
+           t == "orelse" || t == "void" || t == "i8" || t == "i16" ||
+           t == "i32" || t == "i64" || t == "isize" || t == "u8" ||
+           t == "u16" || t == "u32" || t == "u64" || t == "usize" ||
+           t == "f32" || t == "f64" || t == "bool" || t == "char" || t == "str";
+};
+
+fn parser_ident(source: str, tokens: &vec::Vec[Token], parser: &mut Parser) bool = {
+    let token = parser_peek(source, tokens, parser);
+    return token.kind == 1u8 && !parser_is_reserved(source, token);
+};
+
+fn parser_expect_ident(source: str, tokens: &vec::Vec[Token], parser: &mut Parser) bool = {
+    if (!parser_ident(source, tokens, parser)) {
+        parser_error(source, tokens, parser, "expected identifier");
+        return false;
+    };
+    parser.index += 1usize;
+    return true;
+};
+
+fn parser_parse_type(source: str, tokens: &vec::Vec[Token], parser: &mut Parser) bool = {
+    if (parser.failed) { return false; };
+    if (parser_take(source, tokens, parser, "!")) {
+        return parser_parse_type(source, tokens, parser);
+    };
+    if (parser_take(source, tokens, parser, "(")) {
+        if (!parser_parse_type(source, tokens, parser)) { return false; };
+        if (parser_take(source, tokens, parser, "|")) {
+            while (!parser.failed) {
+                if (!parser_parse_type(source, tokens, parser)) { return false; };
+                if (!parser_take(source, tokens, parser, "|")) { break; };
+            };
+        };
+        return parser_expect(source, tokens, parser, ")");
+    };
+    if (parser_take(source, tokens, parser, "nullable")) {
+        if (!parser_expect(source, tokens, parser, "*")) { return false; };
+        return parser_parse_type(source, tokens, parser);
+    };
+    if (parser_take(source, tokens, parser, "*")) {
+        return parser_parse_type(source, tokens, parser);
+    };
+    if (parser_take(source, tokens, parser, "&")) {
+        parser_take(source, tokens, parser, "mut");
+        return parser_parse_type(source, tokens, parser);
+    };
+    if (parser_take(source, tokens, parser, "[")) {
+        if (!parser_take(source, tokens, parser, "]")) {
+            let token = parser_peek(source, tokens, parser);
+            if (token.kind != 2u8) {
+                parser_error(source, tokens, parser, "expected integer array length");
+                return false;
+            };
+            if (source[token.start] < 48u8) {
+                parser_error(source, tokens, parser, "expected integer array length");
+                return false;
+            };
+            if (source[token.start] > 57u8) {
+                parser_error(source, tokens, parser, "expected integer array length");
+                return false;
+            };
+            parser.index += 1usize;
+            if (!parser_expect(source, tokens, parser, "]")) { return false; };
+        };
+        return parser_parse_type(source, tokens, parser);
+    };
+    let token = parser_peek(source, tokens, parser);
+    if (token.kind == 1u8) {
+        let name = source[token.start..token.end];
+        if (name == "void" || name == "i8" || name == "i16" || name == "i32" ||
+            name == "i64" || name == "isize" || name == "u8" || name == "u16" ||
+            name == "u32" || name == "u64" || name == "usize" || name == "f32" ||
+            name == "f64" || name == "bool" || name == "char" || name == "str") {
+            parser.index += 1usize;
+        } else if (parser_ident(source, tokens, parser)) {
+            parser.index += 1usize;
+            while (parser_take(source, tokens, parser, "::")) {
+                let segment = parser_peek(source, tokens, parser);
+                if (segment.kind != 1u8) {
+                    parser_error(source, tokens, parser, "expected qualified type name");
+                    return false;
+                };
+                parser.index += 1usize;
+            };
+            if (parser_take(source, tokens, parser, "[")) {
+                if (!parser_parse_type(source, tokens, parser)) { return false; };
+                while (parser_take(source, tokens, parser, ",")) {
+                    if (!parser_parse_type(source, tokens, parser)) { return false; };
+                };
+                if (!parser_expect(source, tokens, parser, "]")) { return false; };
+            };
+        } else {
+            parser_error(source, tokens, parser, "expected type");
+            return false;
+        };
+        return true;
+    };
+    parser_error(source, tokens, parser, "expected type");
+    return false;
+};
+
+fn parser_precedence(source: str, token: Token) usize = {
+    let t: str = source[token.start..token.end];
+    if (t == "||") { return 1usize; };
+    if (t == "&&") { return 2usize; };
+    if (t == "|") { return 3usize; };
+    if (t == "^") { return 4usize; };
+    if (t == "&") { return 5usize; };
+    if (t == "==" || t == "!=") { return 6usize; };
+    if (t == "<" || t == ">" || t == "<=" || t == ">=") { return 7usize; };
+    if (t == "<<" || t == ">>") { return 8usize; };
+    if (t == "+" || t == "-") { return 9usize; };
+    if (t == "*" || t == "/" || t == "%") { return 10usize; };
+    return 0usize;
+};
+
+fn parser_parse_match(source: str, tokens: &vec::Vec[Token], parser: &mut Parser) bool = {
+    if (!parser_expect(source, tokens, parser, "match") ||
+        !parser_expect(source, tokens, parser, "(")) { return false; };
+    if (!parser_parse_expression(source, tokens, parser) ||
+        !parser_expect(source, tokens, parser, ")") ||
+        !parser_expect(source, tokens, parser, "\{")) { return false; };
+    while (!parser.failed && !parser_at(source, tokens, parser, "}")) {
+        if (!parser_expect(source, tokens, parser, "case")) { return false; };
+        if (parser_take(source, tokens, parser, "let")) {
+            if (!parser_expect_ident(source, tokens, parser) ||
+                !parser_expect(source, tokens, parser, ":") ||
+                !parser_parse_type(source, tokens, parser)) { return false; };
+        } else {
+            let pattern = parser_peek(source, tokens, parser);
+            if (pattern.kind == 2u8 || parser_take(source, tokens, parser, "null") ||
+                parser_take(source, tokens, parser, "true") ||
+                parser_take(source, tokens, parser, "false")) {
+                if (pattern.kind == 2u8) { parser.index += 1usize; };
+            } else if (parser_ident(source, tokens, parser)) {
+                parser.index += 1usize;
+                if (parser_take(source, tokens, parser, "::") &&
+                    !parser_expect_ident(source, tokens, parser)) { return false; };
+            } else {
+                parser_error(source, tokens, parser, "expected match pattern");
+                return false;
+            };
+        };
+        if (!parser_expect(source, tokens, parser, "=>")) { return false; };
+        if (parser_at(source, tokens, parser, "return") ||
+            parser_at(source, tokens, parser, "break") ||
+            parser_at(source, tokens, parser, "continue")) {
+            if (parser_take(source, tokens, parser, "return") &&
+                !parser_at(source, tokens, parser, ",") && !parser_at(source, tokens, parser, "}")) {
+                if (!parser_parse_expression(source, tokens, parser)) { return false; };
+            } else {
+                parser_take(source, tokens, parser, "break");
+                parser_take(source, tokens, parser, "continue");
+            };
+        } else if (parser_at(source, tokens, parser, "\{")) {
+            if (!parser_parse_block(source, tokens, parser)) { return false; };
+        } else if (!parser_parse_expression(source, tokens, parser)) {
+            return false;
+        };
+        if (parser_take(source, tokens, parser, ",")) { continue; };
+        if (!parser_at(source, tokens, parser, "}")) {
+            parser_error(source, tokens, parser, "expected ',' between match arms");
+            return false;
+        };
+    };
+    return parser_expect(source, tokens, parser, "}");
+};
+
+fn parser_parse_primary(source: str, tokens: &vec::Vec[Token], parser: &mut Parser) bool = {
+    if (parser.failed) { return false; };
+    if (parser_at(source, tokens, parser, "match")) {
+        return parser_parse_match(source, tokens, parser);
+    };
+    let token = parser_peek(source, tokens, parser);
+    if (token.kind == 2u8 || parser_at(source, tokens, parser, "true") ||
+        parser_at(source, tokens, parser, "false") || parser_at(source, tokens, parser, "null")) {
+        parser.index += 1usize;
+        return true;
+    };
+    if (parser_ident(source, tokens, parser)) {
+        parser.index += 1usize;
+        return true;
+    };
+    if (parser_take(source, tokens, parser, "(")) {
+        if (!parser_parse_expression(source, tokens, parser)) { return false; };
+        return parser_expect(source, tokens, parser, ")");
+    };
+    if (parser_take(source, tokens, parser, "[")) {
+        if (!parser_at(source, tokens, parser, "]")) {
+            if (!parser_parse_expression(source, tokens, parser)) { return false; };
+            while (parser_take(source, tokens, parser, ",")) {
+                if (parser_at(source, tokens, parser, "]")) { break; };
+                if (!parser_parse_expression(source, tokens, parser)) { return false; };
+            };
+        };
+        return parser_expect(source, tokens, parser, "]");
+    };
+    parser_error(source, tokens, parser, "expected expression");
+    return false;
+};
+
+fn parser_parse_postfix(source: str, tokens: &vec::Vec[Token], parser: &mut Parser) bool = {
+    if (!parser_parse_primary(source, tokens, parser)) { return false; };
+    while (!parser.failed) {
+        if (parser_take(source, tokens, parser, "(")) {
+            if (!parser_at(source, tokens, parser, ")")) {
+                if (!parser_parse_expression(source, tokens, parser)) { return false; };
+                while (parser_take(source, tokens, parser, ",")) {
+                    if (parser_at(source, tokens, parser, ")")) { break; };
+                    if (!parser_parse_expression(source, tokens, parser)) { return false; };
+                };
+            };
+            if (!parser_expect(source, tokens, parser, ")")) { return false; };
+            continue;
+        };
+        if (parser_take(source, tokens, parser, "\{")) {
+            if (!parser_at(source, tokens, parser, "}")) {
+                while (!parser.failed) {
+                    if (parser_take(source, tokens, parser, "..")) {
+                        break;
+                    };
+                    parser_take(source, tokens, parser, ".");
+                    if (!parser_expect_ident(source, tokens, parser) ||
+                        !parser_expect(source, tokens, parser, "=") ||
+                        !parser_parse_expression(source, tokens, parser)) { return false; };
+                    if (!parser_take(source, tokens, parser, ",")) { break; };
+                    if (parser_at(source, tokens, parser, "}")) { break; };
+                };
+            };
+            if (!parser_expect(source, tokens, parser, "}")) { return false; };
+            continue;
+        };
+        if (parser_take(source, tokens, parser, "[")) {
+            if (parser_take(source, tokens, parser, "..")) {
+                if (!parser_at(source, tokens, parser, "]") &&
+                    !parser_parse_expression(source, tokens, parser)) { return false; };
+            } else {
+                if (!parser_parse_expression(source, tokens, parser)) { return false; };
+                if (parser_take(source, tokens, parser, "..") &&
+                    !parser_at(source, tokens, parser, "]") &&
+                    !parser_parse_expression(source, tokens, parser)) { return false; };
+            };
+            if (!parser_expect(source, tokens, parser, "]")) { return false; };
+            continue;
+        };
+        if (parser_take(source, tokens, parser, ".")) {
+            if (!parser_expect_ident(source, tokens, parser)) { return false; };
+            continue;
+        };
+        if (parser_take(source, tokens, parser, "::")) {
+            if (!parser_expect_ident(source, tokens, parser)) { return false; };
+            continue;
+        };
+        if (parser_take(source, tokens, parser, "as")) {
+            if (!parser_parse_type(source, tokens, parser)) { return false; };
+            continue;
+        };
+        if (parser_take(source, tokens, parser, "?") || parser_take(source, tokens, parser, "!")) {
+            continue;
+        };
+        return true;
+    };
+    return false;
+};
+
+fn parser_parse_unary(source: str, tokens: &vec::Vec[Token], parser: &mut Parser) bool = {
+    if (parser_take(source, tokens, parser, "*") || parser_take(source, tokens, parser, "-") ||
+        parser_take(source, tokens, parser, "!") || parser_take(source, tokens, parser, "&") ||
+        parser_take(source, tokens, parser, "~")) {
+        parser_take(source, tokens, parser, "mut");
+        return parser_parse_unary(source, tokens, parser);
+    };
+    return parser_parse_postfix(source, tokens, parser);
+};
+
+fn parser_parse_binary(source: str, tokens: &vec::Vec[Token], parser: &mut Parser,
+                       minimum: usize) bool = {
+    if (!parser_parse_unary(source, tokens, parser)) { return false; };
+    while (!parser.failed) {
+        let token = parser_peek(source, tokens, parser);
+        let precedence = parser_precedence(source, token);
+        if (precedence < minimum || precedence == 0usize) { break; };
+        parser.index += 1usize;
+        if (!parser_parse_binary(source, tokens, parser, precedence + 1usize)) { return false; };
+    };
+    return true;
+};
+
+fn parser_parse_expression(source: str, tokens: &vec::Vec[Token], parser: &mut Parser) bool = {
+    if (!parser_parse_binary(source, tokens, parser, 1usize)) { return false; };
+    if (parser_take(source, tokens, parser, "orelse")) {
+        if (parser_at(source, tokens, parser, "return") ||
+            parser_at(source, tokens, parser, "break") ||
+            parser_at(source, tokens, parser, "continue")) {
+            parser.index += 1usize;
+            if (!parser_at(source, tokens, parser, ",") && !parser_at(source, tokens, parser, "}")) {
+                if (!parser_parse_expression(source, tokens, parser)) { return false; };
+            };
+            return true;
+        };
+        return parser_parse_expression(source, tokens, parser);
+    };
+    if (parser_take(source, tokens, parser, "=") || parser_take(source, tokens, parser, "+=") ||
+        parser_take(source, tokens, parser, "-=") || parser_take(source, tokens, parser, "*=") ||
+        parser_take(source, tokens, parser, "/=") || parser_take(source, tokens, parser, "%=") ||
+        parser_take(source, tokens, parser, "&=") || parser_take(source, tokens, parser, "|=") ||
+        parser_take(source, tokens, parser, "^=") || parser_take(source, tokens, parser, "<<=") ||
+        parser_take(source, tokens, parser, ">>=") || parser_take(source, tokens, parser, "=+") ||
+        parser_take(source, tokens, parser, "=-") || parser_take(source, tokens, parser, "=*") ||
+        parser_take(source, tokens, parser, "=/") || parser_take(source, tokens, parser, "=%") ||
+        parser_take(source, tokens, parser, "=&") || parser_take(source, tokens, parser, "=|") ||
+        parser_take(source, tokens, parser, "=^")) {
+        return parser_parse_expression(source, tokens, parser);
+    };
+    return true;
+};
+
+fn parser_parse_statement(source: str, tokens: &vec::Vec[Token], parser: &mut Parser) bool = {
+    if (parser_take(source, tokens, parser, "let")) {
+        parser_take(source, tokens, parser, "mut");
+        if (!parser_expect_ident(source, tokens, parser)) { return false; };
+        if (parser_take(source, tokens, parser, ":")) {
+            if (!parser_parse_type(source, tokens, parser)) { return false; };
+            if (parser_take(source, tokens, parser, "=") &&
+                !parser_parse_expression(source, tokens, parser)) { return false; };
+        } else if (parser_take(source, tokens, parser, "=")) {
+            if (!parser_parse_expression(source, tokens, parser)) { return false; };
+        } else {
+            parser_error(source, tokens, parser, "expected ':' or '=' in binding");
+            return false;
+        };
+        return parser_expect(source, tokens, parser, ";");
+    };
+    if (parser_take(source, tokens, parser, "defer")) {
+        return parser_parse_statement(source, tokens, parser);
+    };
+    if (parser_take(source, tokens, parser, "if")) {
+        if (!parser_expect(source, tokens, parser, "(") ||
+            !parser_parse_expression(source, tokens, parser) ||
+            !parser_expect(source, tokens, parser, ")") ||
+            !parser_parse_block(source, tokens, parser)) { return false; };
+        if (parser_take(source, tokens, parser, "else")) {
+            if (parser_at(source, tokens, parser, "if")) {
+                if (!parser_parse_statement(source, tokens, parser)) { return false; };
+            } else if (!parser_parse_block(source, tokens, parser)) { return false; };
+        };
+        parser_take(source, tokens, parser, ";");
+        return true;
+    };
+    if (parser_take(source, tokens, parser, "while")) {
+        if (!parser_expect(source, tokens, parser, "(") ||
+            !parser_parse_expression(source, tokens, parser) ||
+            !parser_expect(source, tokens, parser, ")") ||
+            !parser_parse_block(source, tokens, parser)) { return false; };
+        parser_take(source, tokens, parser, ";");
+        return true;
+    };
+    if (parser_take(source, tokens, parser, "for")) {
+        if (!parser_expect(source, tokens, parser, "(") ||
+            !parser_expect(source, tokens, parser, "let") ||
+            !parser_expect_ident(source, tokens, parser) ||
+            !parser_expect(source, tokens, parser, "in") ||
+            !parser_parse_expression(source, tokens, parser)) { return false; };
+        if (parser_take(source, tokens, parser, "..") &&
+            !parser_parse_expression(source, tokens, parser)) { return false; };
+        if (!parser_expect(source, tokens, parser, ")") ||
+            !parser_parse_block(source, tokens, parser)) { return false; };
+        parser_take(source, tokens, parser, ";");
+        return true;
+    };
+    if (parser_take(source, tokens, parser, "return")) {
+        if (!parser_at(source, tokens, parser, ";") &&
+            !parser_parse_expression(source, tokens, parser)) { return false; };
+        return parser_expect(source, tokens, parser, ";");
+    };
+    if (parser_take(source, tokens, parser, "break") ||
+        parser_take(source, tokens, parser, "continue")) {
+        return parser_expect(source, tokens, parser, ";");
+    };
+    if (parser_at(source, tokens, parser, "\{")) {
+        if (!parser_parse_block(source, tokens, parser)) { return false; };
+        parser_take(source, tokens, parser, ";");
+        return true;
+    };
+    if (!parser_parse_expression(source, tokens, parser)) { return false; };
+    return parser_expect(source, tokens, parser, ";");
+};
+
+fn parser_parse_block(source: str, tokens: &vec::Vec[Token], parser: &mut Parser) bool = {
+    if (!parser_expect(source, tokens, parser, "\{")) { return false; };
+    while (!parser.failed && !parser_at(source, tokens, parser, "}")) {
+        if (parser_peek(source, tokens, parser).kind == 0u8) {
+            parser_error(source, tokens, parser, "expected '}' before end of file");
+            return false;
+        };
+        if (!parser_parse_statement(source, tokens, parser)) { return false; };
+    };
+    return parser_expect(source, tokens, parser, "}");
+};
+
+fn parser_parse_generics(source: str, tokens: &vec::Vec[Token], parser: &mut Parser) bool = {
+    if (!parser_take(source, tokens, parser, "[")) { return true; };
+    if (!parser_expect_ident(source, tokens, parser)) { return false; };
+    while (parser_take(source, tokens, parser, ",")) {
+        if (!parser_expect_ident(source, tokens, parser)) { return false; };
+    };
+    return parser_expect(source, tokens, parser, "]");
+};
+
+fn parser_parse_import(source: str, tokens: &vec::Vec[Token], parser: &mut Parser) bool = {
+    let mut c_header = false;
+    if (parser_take(source, tokens, parser, "<")) {
+        c_header = true;
+        let mut closed = false;
+        while (!parser.failed && parser_peek(source, tokens, parser).kind != 0u8) {
+            if (parser_take(source, tokens, parser, ">")) { closed = true; break; };
+            parser.index += 1usize;
+        };
+        if (!closed) {
+            parser_error(source, tokens, parser, "expected '>' in C header import");
+            return false;
+        };
+    } else if (parser_peek(source, tokens, parser).kind == 2u8) {
+        c_header = true;
+        parser.index += 1usize;
+    } else {
+        let first = parser_peek(source, tokens, parser);
+        if (first.kind != 1u8) {
+            parser_error(source, tokens, parser, "expected module path");
+            return false;
+        };
+        parser.index += 1usize;
+        while (parser_take(source, tokens, parser, "::")) {
+            let segment = parser_peek(source, tokens, parser);
+            if (segment.kind != 1u8) {
+                parser_error(source, tokens, parser, "expected module path segment");
+                return false;
+            };
+            parser.index += 1usize;
+        };
+    };
+    let mut has_alias = false;
+    if (parser_take(source, tokens, parser, "as")) {
+        has_alias = true;
+        if (
+        !parser_expect_ident(source, tokens, parser)) { return false; };
+    };
+    if (c_header && !has_alias) {
+        parser_error(source, tokens, parser, "C header import requires an alias");
+        return false;
+    };
+    return parser_expect(source, tokens, parser, ";");
+};
+
+fn parser_parse_type_decl(source: str, tokens: &vec::Vec[Token], parser: &mut Parser) bool = {
+    if (!parser_expect(source, tokens, parser, "type") ||
+        !parser_expect_ident(source, tokens, parser) ||
+        !parser_parse_generics(source, tokens, parser) ||
+        !parser_expect(source, tokens, parser, "=")) { return false; };
+    let is_resource = parser_take(source, tokens, parser, "resource");
+    if (parser_take(source, tokens, parser, "struct")) {
+        if (!parser_expect(source, tokens, parser, "\{")) { return false; };
+        while (!parser.failed && !parser_at(source, tokens, parser, "}")) {
+            if (!parser_expect_ident(source, tokens, parser) ||
+                !parser_expect(source, tokens, parser, ":") ||
+                !parser_parse_type(source, tokens, parser)) { return false; };
+            if (!parser_take(source, tokens, parser, ",") &&
+                !parser_at(source, tokens, parser, "}")) {
+                parser_error(source, tokens, parser, "expected ',' between fields");
+                return false;
+            };
+        };
+        if (!parser_expect(source, tokens, parser, "}")) { return false; };
+        parser_take(source, tokens, parser, ";");
+        return true;
+    };
+    if (parser_take(source, tokens, parser, "enum")) {
+        if (!parser_expect(source, tokens, parser, "\{")) { return false; };
+        while (!parser.failed && !parser_at(source, tokens, parser, "}")) {
+            if (!parser_expect_ident(source, tokens, parser)) { return false; };
+            if (parser_take(source, tokens, parser, "=")) {
+                parser_take(source, tokens, parser, "-");
+                let number = parser_peek(source, tokens, parser);
+                if (number.kind != 2u8) {
+                    parser_error(source, tokens, parser, "expected integer enum value");
+                    return false;
+                };
+                if (!is_digit(source[number.start])) {
+                    parser_error(source, tokens, parser, "expected integer enum value");
+                    return false;
+                };
+                parser.index += 1usize;
+            };
+            if (!parser_take(source, tokens, parser, ",") &&
+                !parser_at(source, tokens, parser, "}")) {
+                parser_error(source, tokens, parser, "expected ',' between enum cases");
+                return false;
+            };
+        };
+        if (!parser_expect(source, tokens, parser, "}")) { return false; };
+        parser_take(source, tokens, parser, ";");
+        return true;
+    };
+    if (is_resource) {
+        parser_error(source, tokens, parser, "resource types must be structs");
+        return false;
+    };
+    if (!parser_parse_type(source, tokens, parser)) { return false; };
+    return parser_expect(source, tokens, parser, ";");
+};
+
+fn parser_parse_function(source: str, tokens: &vec::Vec[Token], parser: &mut Parser) bool = {
+    if (!parser_expect(source, tokens, parser, "fn")) { return false; };
+    if (parser_take(source, tokens, parser, "(")) {
+        if (!parser_expect_ident(source, tokens, parser) ||
+            !parser_expect(source, tokens, parser, ":") ||
+            !parser_parse_type(source, tokens, parser) ||
+            !parser_expect(source, tokens, parser, ")") ||
+            !parser_expect_ident(source, tokens, parser)) { return false; };
+    } else if (!parser_expect_ident(source, tokens, parser)) { return false; };
+    if (!parser_parse_generics(source, tokens, parser) ||
+        !parser_expect(source, tokens, parser, "(")) { return false; };
+    if (!parser_at(source, tokens, parser, ")")) {
+        if (!parser_expect_ident(source, tokens, parser) ||
+            !parser_expect(source, tokens, parser, ":") ||
+            !parser_parse_type(source, tokens, parser)) { return false; };
+        while (parser_take(source, tokens, parser, ",")) {
+            if (parser_at(source, tokens, parser, ")")) { break; };
+            if (!parser_expect_ident(source, tokens, parser) ||
+                !parser_expect(source, tokens, parser, ":") ||
+                !parser_parse_type(source, tokens, parser)) { return false; };
+        };
+    };
+    if (!parser_expect(source, tokens, parser, ")")) { return false; };
+    if (!parser_at(source, tokens, parser, "=")) {
+        if (!parser_parse_type(source, tokens, parser)) { return false; };
+    };
+    if (!parser_expect(source, tokens, parser, "=")) { return false; };
+    if (!parser_parse_block(source, tokens, parser)) { return false; };
+    parser_take(source, tokens, parser, ";");
+    return true;
+};
+
+fn parser_parse_program(source: str, tokens: &vec::Vec[Token], path: str) bool = {
+    let mut parser = Parser{ index = 0usize, failed = false, path = path };
+    while (!parser.failed && parser.index < tokens.length) {
+        if (parser_take(source, tokens, &mut parser, "export")) {
+        };
+        if (parser_take(source, tokens, &mut parser, "use")) {
+            if (!parser_parse_import(source, tokens, &mut parser)) { break; };
+        } else if (parser_at(source, tokens, &mut parser, "type")) {
+            if (!parser_parse_type_decl(source, tokens, &mut parser)) { break; };
+        } else if (parser_at(source, tokens, &mut parser, "fn")) {
+            if (!parser_parse_function(source, tokens, &mut parser)) { break; };
+        } else if (parser_take(source, tokens, &mut parser, "test")) {
+            let description = parser_peek(source, tokens, &mut parser);
+            if (description.kind != 2u8) {
+                parser_error(source, tokens, &mut parser, "expected test description string");
+                break;
+            };
+            if (source[description.start] != 34u8) {
+                parser_error(source, tokens, &mut parser, "expected test description string");
+                break;
+            };
+            parser.index += 1usize;
+            if (!parser_parse_block(source, tokens, &mut parser)) { break; };
+            parser_take(source, tokens, &mut parser, ";");
+        } else {
+            parser_error(source, tokens, &mut parser, "expected top-level declaration");
+        };
+    };
+    return !parser.failed;
+};
+
 fn append_bytes(out: &mut vec::Vec[u8], text: str) void = {
     for (let i in 0..text.len) { out.push(text.data[i]); };
 };
@@ -307,6 +933,12 @@ fn format_source(source: str, path: str) (String | i32) = {
     let mut out = vec::new[u8]();
     let mut delimiters = vec::new[u8]();
     if (!lex(source, &mut tokens, path)) {
+        tokens.free();
+        out.free();
+        delimiters.free();
+        return 1;
+    };
+    if (!parser_parse_program(source, &tokens, path)) {
         tokens.free();
         out.free();
         delimiters.free();
