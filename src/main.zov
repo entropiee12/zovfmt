@@ -394,7 +394,7 @@ fn format_source(source: str, path: str) (String | i32) = {
             continue;
         };
         if (token_is(source, token, "}")) {
-            if (!consume_closer(&mut delimiters, 125u8)) { report("{path}: mismatched closing delimiter"); tokens.free(); out.free(); delimiters.free(); return 1; };
+            if (!consume_closer(&mut delimiters, 125u8)) { let error_line = token.line; report("{path}:{error_line}: mismatched closing delimiter"); tokens.free(); out.free(); delimiters.free(); return 1; };
             if (braces == 0usize) { let error_line = token.line; report("{path}:{error_line}: unmatched closing brace"); tokens.free(); out.free(); delimiters.free(); return 1; };
             braces -= 1usize;
             continuation = false;
@@ -427,7 +427,7 @@ fn format_source(source: str, path: str) (String | i32) = {
             continue;
         };
         if (token_is(source, token, ")")) {
-            if (!consume_closer(&mut delimiters, 41u8)) { report("{path}: mismatched closing delimiter"); tokens.free(); out.free(); delimiters.free(); return 1; };
+            if (!consume_closer(&mut delimiters, 41u8)) { let error_line = token.line; report("{path}:{error_line}: mismatched closing delimiter"); tokens.free(); out.free(); delimiters.free(); return 1; };
             if (parens == 0usize) { let error_line = token.line; report("{path}:{error_line}: unmatched closing parenthesis"); tokens.free(); out.free(); delimiters.free(); return 1; };
             continuation = false;
             put_token(&mut out, source, token, indent, &mut continuation);
@@ -437,7 +437,7 @@ fn format_source(source: str, path: str) (String | i32) = {
         };
         if (token_is(source, token, "[")) { put_token(&mut out, source, token, indent, &mut continuation); delimiters.push(Delimiter{ kind = 91u8, line = token.line }); brackets += 1usize; i += 1usize; continue; };
         if (token_is(source, token, "]")) {
-            if (!consume_closer(&mut delimiters, 93u8)) { report("{path}: mismatched closing delimiter"); tokens.free(); out.free(); delimiters.free(); return 1; };
+            if (!consume_closer(&mut delimiters, 93u8)) { let error_line = token.line; report("{path}:{error_line}: mismatched closing delimiter"); tokens.free(); out.free(); delimiters.free(); return 1; };
             if (brackets == 0usize) { let error_line = token.line; report("{path}:{error_line}: unmatched closing bracket"); tokens.free(); out.free(); delimiters.free(); return 1; };
             continuation = false;
             put_token(&mut out, source, token, indent, &mut continuation); brackets -= 1usize; i += 1usize; continue;
