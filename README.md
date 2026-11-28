@@ -2,7 +2,7 @@
 
 **Status:** Early development prototype. The formatter is written in Zov and is not production-ready.
 
-zovfmt formats source files for the [Zov programming language](https://github.com/entropiee12/zov). Its application logic, lexer, layout pass, and command-line interface are implemented in `src/main.zov`. System calls needed for stdin use Zov's C interoperability; there is no C implementation of zovfmt.
+zovfmt formats source files for the [Zov programming language](https://github.com/entropiee12/zov). Its application logic, lossless lexer, syntax parser, layout pass, and command-line interface are implemented in `src/main.zov`. Zov's C interoperability is used only for operating-system interfaces; there is no separate C implementation of zovfmt.
 
 ## Build
 
@@ -34,6 +34,8 @@ Formatted source and diff output go to standard output. Diagnostics include sour
 
 In-place writes use an exclusive same-directory temporary file and rename. The new file follows the current process umask; original permission bits are not preserved yet.
 
-This prototype performs lossless token lexing, validates delimiter types and nesting order, checks Zov string and character escapes, preserves numeric spelling and raw C header import paths, keeps same-line comments attached, skips explicitly supplied symbolic links, and prints a single-hunk unified diff in `--diff` mode. It breaks parenthesized and bracketed lists after commas when their line passes 100 columns; it does not yet parse the complete Zov grammar or choose grammar-aware breaks elsewhere. Recursive directory formatting, original permission-bit preservation during atomic replacement, and the specification's syntax-corpus and safety gates also remain outstanding. Its lexer is not a substitute for compilation. Review changes before formatting important files.
+The lexer retains raw tokens, comments, literals, and numeric spellings. The syntax-validation pass recognizes the current compiler's declaration, type, statement, expression, match, and test forms. It rejects malformed syntax before formatting or writing a file. Formatting itself remains a conservative token-layout pass: it uses four-space indentation, validates delimiter nesting, preserves C-header import interiors, keeps same-line comments attached, emits one unified diff hunk, and wraps parenthesized and bracketed lists after commas once a line exceeds 100 columns. It does not yet make grammar-aware line-break decisions, recurse into directories, preserve original permission bits during replacement, or load `zovfmt.toml`.
+
+The Zov compiler successfully compiled `src/main.zov` on the development host. The generated C emitted compiler warnings. This build check is not evidence of corpus compatibility, formatting idempotence, token-preservation under formatting, or platform safety; those acceptance gates remain open. Review output before adopting the formatter.
 
 AI assistance was used to draft the initial design and implementation under maintainer direction. The implementation remains an early prototype and has not completed the specification's compatibility or safety gates.
