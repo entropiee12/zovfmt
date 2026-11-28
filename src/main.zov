@@ -14,6 +14,11 @@ type Token = struct {
     line: usize,
 };
 
+type Delimiter = struct {
+    kind: u8,
+    line: usize,
+};
+
 type SourceLine = struct {
     start: usize,
     end: usize,
@@ -286,12 +291,12 @@ fn control_word(source: str, token: Token) bool = {
            token_is(source, token, "for") || token_is(source, token, "match");
 };
 
-fn consume_closer(delimiters: &mut vec::Vec[u8], closer: u8) bool = {
+fn consume_closer(delimiters: &mut vec::Vec[Delimiter], closer: u8) bool = {
     if (delimiters.length == 0usize) { return false; };
-    let opener = delimiters.data![delimiters.length - 1usize];
-    let matches = (opener == 40u8 && closer == 41u8) ||
-                  (opener == 91u8 && closer == 93u8) ||
-                  (opener == 123u8 && closer == 125u8);
+    let opener = delimiters.get(delimiters.length - 1usize);
+    let matches = (opener.kind == 40u8 && closer == 41u8) ||
+                  (opener.kind == 91u8 && closer == 93u8) ||
+                  (opener.kind == 123u8 && closer == 125u8);
     if (!matches) { return false; };
     delimiters.length -= 1usize;
     return true;
@@ -300,7 +305,7 @@ fn consume_closer(delimiters: &mut vec::Vec[u8], closer: u8) bool = {
 fn format_source(source: str, path: str) (String | i32) = {
     let mut tokens = vec::new[Token]();
     let mut out = vec::new[u8]();
-    let mut delimiters = vec::new[u8]();
+    let mut delimiters = vec::new[Delimiter]();
     if (!lex(source, &mut tokens, path)) {
         tokens.free();
         out.free();
@@ -372,10 +377,10 @@ fn format_source(source: str, path: str) (String | i32) = {
             if (out.length > 0usize && out.data![out.length - 1usize] != 10u8 &&
                 out.data![out.length - 1usize] != 32u8) { out.push(32u8); };
             put_token(&mut out, source, token, indent, &mut continuation);
-            delimiters.push(123u8);
+            delimiters.push(Delimiter{ kind = 123u8, line = token.line });
             if (next_exists && token_is(source, next, "}")) {
                 if (!consume_closer(&mut delimiters, 125u8)) {
-                    report("{path}: mismatched closing delimiter");
+                    let error_line = token.line; report("{path}:{error_line}: mismatched closing delimiter");
                     tokens.free(); out.free(); delimiters.free(); return 1;
                 };
                 append_bytes(&mut out, "}");
@@ -390,13 +395,15 @@ fn format_source(source: str, path: str) (String | i32) = {
         };
         if (token_is(source, token, "}")) {
             if (!consume_closer(&mut delimiters, 125u8)) { report("{path}: mismatched closing delimiter"); tokens.free(); out.free(); delimiters.free(); return 1; };
-            if (braces == 0usize) { report("{path}: unmatched closing brace"); tokens.free(); out.free(); delimiters.free(); return 1; };
+            if (braces == 0usize) { let error_line = token.line; report("{path}:{error_line}: unmatched closing brace"); tokens.free(); out.free(); delimiters.free(); return 1; };
             braces -= 1usize;
             continuation = false;
             if (indent > 0usize) { indent -= 1usize; };
             ensure_newline(&mut out, false);
             put_token(&mut out, source, token, indent, &mut continuation);
             if (next_exists && token_is(source, next, "else")) {
+                out.push(32u8);
+            } else if (next_exists && next.kind == 5u8) {
                 out.push(32u8);
             } else if (next_exists && (token_is(source, next, ";") || token_is(source, next, ",") ||
                                        token_is(source, next, ")") || token_is(source, next, "]"))) {
@@ -414,24 +421,24 @@ fn format_source(source: str, path: str) (String | i32) = {
                     out.data![out.length - 1usize] != 10u8) { out.push(32u8); };
             };
             put_token(&mut out, source, token, indent, &mut continuation);
-            delimiters.push(40u8);
+            delimiters.push(Delimiter{ kind = 40u8, line = token.line });
             parens += 1usize;
             i += 1usize;
             continue;
         };
         if (token_is(source, token, ")")) {
             if (!consume_closer(&mut delimiters, 41u8)) { report("{path}: mismatched closing delimiter"); tokens.free(); out.free(); delimiters.free(); return 1; };
-            if (parens == 0usize) { report("{path}: unmatched closing parenthesis"); tokens.free(); out.free(); delimiters.free(); return 1; };
+            if (parens == 0usize) { let error_line = token.line; report("{path}:{error_line}: unmatched closing parenthesis"); tokens.free(); out.free(); delimiters.free(); return 1; };
             continuation = false;
             put_token(&mut out, source, token, indent, &mut continuation);
             parens -= 1usize;
             i += 1usize;
             continue;
         };
-        if (token_is(source, token, "[")) { put_token(&mut out, source, token, indent, &mut continuation); delimiters.push(91u8); brackets += 1usize; i += 1usize; continue; };
+        if (token_is(source, token, "[")) { put_token(&mut out, source, token, indent, &mut continuation); delimiters.push(Delimiter{ kind = 91u8, line = token.line }); brackets += 1usize; i += 1usize; continue; };
         if (token_is(source, token, "]")) {
             if (!consume_closer(&mut delimiters, 93u8)) { report("{path}: mismatched closing delimiter"); tokens.free(); out.free(); delimiters.free(); return 1; };
-            if (brackets == 0usize) { report("{path}: unmatched closing bracket"); tokens.free(); out.free(); delimiters.free(); return 1; };
+            if (brackets == 0usize) { let error_line = token.line; report("{path}:{error_line}: unmatched closing bracket"); tokens.free(); out.free(); delimiters.free(); return 1; };
             continuation = false;
             put_token(&mut out, source, token, indent, &mut continuation); brackets -= 1usize; i += 1usize; continue;
         };
@@ -477,7 +484,13 @@ fn format_source(source: str, path: str) (String | i32) = {
         i += 1usize;
     };
     if (delimiters.length != 0usize || braces != 0usize || parens != 0usize || brackets != 0usize) {
-        report("{path}: unclosed delimiter");
+        if (delimiters.length > 0usize) {
+            let opener = delimiters.get(delimiters.length - 1usize);
+            let error_line = opener.line;
+            report("{path}:{error_line}: unclosed delimiter");
+        } else {
+            report("{path}: unclosed delimiter");
+        };
         tokens.free();
         out.free();
         delimiters.free();
@@ -703,7 +716,7 @@ export fn main() i32 = {
         };
         if (check || diff) {
             let changed = input.view() != output.view();
-            if (changed && diff) { emit_diff("<stdin>", input.view(), output.view()); };
+            if (changed && diff) { emit_diff(stdin_filepath, input.view(), output.view()); };
             if (changed && check) { report("stdin would reformat"); };
             output.free(); input.free();
             if (changed) { return 1; };
