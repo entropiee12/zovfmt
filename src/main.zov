@@ -203,9 +203,12 @@ fn append_bytes(out: &mut vec::Vec[u8], text: str) void = {
     for (let i in 0..text.len) { out.push(text.data[i]); };
 };
 
-fn put_token(out: &mut vec::Vec[u8], source: str, token: Token, indent: usize) void = {
+fn put_token(out: &mut vec::Vec[u8], source: str, token: Token, indent: usize,
+             continuation: &mut bool) void = {
     if (out.length == 0usize || out.data![out.length - 1usize] == 10u8) {
-        for (let _i in 0..(indent * 4usize)) { out.push(32u8); };
+        let mut level = indent;
+        if (*continuation) { level += 1usize; *continuation = false; };
+        for (let _i in 0..(level * 4usize)) { out.push(32u8); };
     };
     append_bytes(out, source[token.start..token.end]);
 };
@@ -216,6 +219,15 @@ fn ensure_newline(out: &mut vec::Vec[u8], blank: bool) void = {
     if (blank && out.length > 1usize && out.data![out.length - 2usize] != 10u8) {
         out.push(10u8);
     };
+};
+
+fn current_line_width(out: &mut vec::Vec[u8]) usize = {
+    let mut i = out.length;
+    while (i > 0usize) {
+        if (out.data![i - 1usize] == 10u8) { break; };
+        i -= 1usize;
+    };
+    return out.length - i;
 };
 
 fn binary_op(source: str, token: Token) bool = {
@@ -261,6 +273,7 @@ fn format_source(source: str, path: str) (String | i32) = {
     let mut braces: usize = 0usize;
     let mut parens: usize = 0usize;
     let mut brackets: usize = 0usize;
+    let mut continuation: bool = false;
     let mut c_header: bool = false;
     let mut header_offset: usize = 0usize;
     while (i < tokens.length) {
@@ -270,7 +283,7 @@ fn format_source(source: str, path: str) (String | i32) = {
         if (next_exists) { next = tokens.get(i + 1usize); };
         if (c_header) {
             append_bytes(&mut out, source[header_offset..token.start]);
-            put_token(&mut out, source, token, indent);
+            put_token(&mut out, source, token, indent, &mut continuation);
             header_offset = token.end;
             if (token_is(source, token, ">")) {
                 c_header = false;
@@ -284,7 +297,7 @@ fn format_source(source: str, path: str) (String | i32) = {
             if (token_is(source, previous, "use")) {
                 if (out.length > 0usize && out.data![out.length - 1usize] != 32u8 &&
                     out.data![out.length - 1usize] != 10u8) { out.push(32u8); };
-                put_token(&mut out, source, token, indent);
+                put_token(&mut out, source, token, indent, &mut continuation);
                 c_header = true;
                 header_offset = token.end;
                 i += 1usize;
@@ -294,7 +307,7 @@ fn format_source(source: str, path: str) (String | i32) = {
         if (token.kind == 5u8) {
             if (out.length > 0usize && out.data![out.length - 1usize] != 10u8 &&
                 out.data![out.length - 1usize] != 32u8) { out.push(32u8); };
-            put_token(&mut out, source, token, indent);
+            put_token(&mut out, source, token, indent, &mut continuation);
             let comment: str = source[token.start..token.end];
             let mut line_comment: bool = false;
             if (comment.len >= 2usize) {
@@ -319,7 +332,7 @@ fn format_source(source: str, path: str) (String | i32) = {
         if (token_is(source, token, "\{")) {
             if (out.length > 0usize && out.data![out.length - 1usize] != 10u8 &&
                 out.data![out.length - 1usize] != 32u8) { out.push(32u8); };
-            put_token(&mut out, source, token, indent);
+            put_token(&mut out, source, token, indent, &mut continuation);
             delimiters.push(123u8);
             if (next_exists && token_is(source, next, "}")) {
                 if (!consume_closer(&mut delimiters, 125u8)) {
@@ -340,9 +353,10 @@ fn format_source(source: str, path: str) (String | i32) = {
             if (!consume_closer(&mut delimiters, 125u8)) { report("{path}: mismatched closing delimiter"); tokens.free(); out.free(); delimiters.free(); return 1; };
             if (braces == 0usize) { report("{path}: unmatched closing brace"); tokens.free(); out.free(); delimiters.free(); return 1; };
             braces -= 1usize;
+            continuation = false;
             if (indent > 0usize) { indent -= 1usize; };
             ensure_newline(&mut out, false);
-            put_token(&mut out, source, token, indent);
+            put_token(&mut out, source, token, indent, &mut continuation);
             if (next_exists && token_is(source, next, "else")) {
                 out.push(32u8);
             } else if (next_exists && (token_is(source, next, ";") || token_is(source, next, ",") ||
@@ -360,7 +374,7 @@ fn format_source(source: str, path: str) (String | i32) = {
                     out.length > 0usize && out.data![out.length - 1usize] != 32u8 &&
                     out.data![out.length - 1usize] != 10u8) { out.push(32u8); };
             };
-            put_token(&mut out, source, token, indent);
+            put_token(&mut out, source, token, indent, &mut continuation);
             delimiters.push(40u8);
             parens += 1usize;
             i += 1usize;
@@ -369,19 +383,21 @@ fn format_source(source: str, path: str) (String | i32) = {
         if (token_is(source, token, ")")) {
             if (!consume_closer(&mut delimiters, 41u8)) { report("{path}: mismatched closing delimiter"); tokens.free(); out.free(); delimiters.free(); return 1; };
             if (parens == 0usize) { report("{path}: unmatched closing parenthesis"); tokens.free(); out.free(); delimiters.free(); return 1; };
-            put_token(&mut out, source, token, indent);
+            continuation = false;
+            put_token(&mut out, source, token, indent, &mut continuation);
             parens -= 1usize;
             i += 1usize;
             continue;
         };
-        if (token_is(source, token, "[")) { put_token(&mut out, source, token, indent); delimiters.push(91u8); brackets += 1usize; i += 1usize; continue; };
+        if (token_is(source, token, "[")) { put_token(&mut out, source, token, indent, &mut continuation); delimiters.push(91u8); brackets += 1usize; i += 1usize; continue; };
         if (token_is(source, token, "]")) {
             if (!consume_closer(&mut delimiters, 93u8)) { report("{path}: mismatched closing delimiter"); tokens.free(); out.free(); delimiters.free(); return 1; };
             if (brackets == 0usize) { report("{path}: unmatched closing bracket"); tokens.free(); out.free(); delimiters.free(); return 1; };
-            put_token(&mut out, source, token, indent); brackets -= 1usize; i += 1usize; continue;
+            continuation = false;
+            put_token(&mut out, source, token, indent, &mut continuation); brackets -= 1usize; i += 1usize; continue;
         };
         if (token_is(source, token, ";")) {
-            put_token(&mut out, source, token, indent);
+            put_token(&mut out, source, token, indent, &mut continuation);
             if (braces > 0usize && parens == 0usize && brackets == 0usize) { ensure_newline(&mut out, false); }
             else if (braces == 0usize) { ensure_newline(&mut out, true); }
             else { out.push(32u8); };
@@ -389,18 +405,21 @@ fn format_source(source: str, path: str) (String | i32) = {
             continue;
         };
         if (token_is(source, token, ",")) {
-            put_token(&mut out, source, token, indent);
+            put_token(&mut out, source, token, indent, &mut continuation);
             if (braces > 0usize && parens == 0usize && brackets == 0usize) { ensure_newline(&mut out, false); }
-            else { out.push(32u8); };
+            else if ((parens > 0usize || brackets > 0usize) && current_line_width(&mut out) >= 100usize) {
+                ensure_newline(&mut out, false);
+                continuation = true;
+            } else { out.push(32u8); };
             i += 1usize;
             continue;
         };
-        if (token_is(source, token, ":")) { put_token(&mut out, source, token, indent); out.push(32u8); i += 1usize; continue; };
-        if (token_is(source, token, ".") || token_is(source, token, "::")) { put_token(&mut out, source, token, indent); i += 1usize; continue; };
+        if (token_is(source, token, ":")) { put_token(&mut out, source, token, indent, &mut continuation); out.push(32u8); i += 1usize; continue; };
+        if (token_is(source, token, ".") || token_is(source, token, "::")) { put_token(&mut out, source, token, indent, &mut continuation); i += 1usize; continue; };
         if (binary_op(source, token)) {
             if (out.length > 0usize && out.data![out.length - 1usize] != 32u8 &&
                 out.data![out.length - 1usize] != 10u8) { out.push(32u8); };
-            put_token(&mut out, source, token, indent);
+            put_token(&mut out, source, token, indent, &mut continuation);
             out.push(32u8);
             i += 1usize;
             continue;
@@ -415,7 +434,7 @@ fn format_source(source: str, path: str) (String | i32) = {
                 out.length > 0usize && out.data![out.length - 1usize] != 32u8 &&
                 out.data![out.length - 1usize] != 10u8) { out.push(32u8); };
         };
-        put_token(&mut out, source, token, indent);
+        put_token(&mut out, source, token, indent, &mut continuation);
         i += 1usize;
     };
     if (delimiters.length != 0usize || braces != 0usize || parens != 0usize || brackets != 0usize) {
