@@ -1,6 +1,6 @@
 # zovfmt Specification
 
-**Status:** Initial project specification  
+**Status:** Early implementation prototype; specification remains the target contract  
 **Repository:** [entropiee12/zovfmt](https://github.com/entropiee12/zovfmt)  
 **Scope:** A deterministic source formatter for the Zov programming language
 
@@ -150,6 +150,19 @@ A release candidate is acceptable only when all of these hold:
 
 Do not claim a completed implementation from passing a few hand-written examples. The language corpus and preservation properties are the actual gate.
 
-## 12. AI assistance and authorship
+## 12. Current implementation status
+
+The initial C99 prototype now includes:
+
+- A lossless lexical pass that retains raw token text, string/character literals, line comments, and block comments.
+- Basic whitespace and delimiter-based layout, four-space indentation, and newline normalization.
+- A CLI for in-place files, recursive directory traversal, stdin/stdout, `--check`, `--diff`, `--help`, and `--version`.
+- Same-directory temporary-file replacement with permission-bit preservation for in-place writes.
+
+The current layout pass is token-based. It checks lexical errors and basic delimiter balance, but it does **not** parse the complete Zov grammar, does not implement grammar-aware line wrapping, and does not load `zovfmt.toml`. Balanced but syntactically invalid input may still be reformatted. The complete syntax-corpus, comment-placement, semantic-preservation, and platform acceptance gates have not been completed. Treat this as an early prototype and review output before adopting it.
+
+A strict C99 build with `-Wall -Wextra -Werror -pedantic` succeeded on the development host. This is build evidence only; it is not a test-suite or compatibility result.
+
+## 13. AI assistance and authorship
 
 AI assistance was used to draft this initial specification from maintainer-provided project direction and review of the public Zov language repository. No formatter implementation is represented as complete by this document. Future code and documentation contributions should describe AI assistance accurately in their relevant commits or pull requests and receive maintainer review.
