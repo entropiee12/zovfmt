@@ -371,7 +371,7 @@ fn parser_parse_type(source: str, tokens: &vec::Vec[Token], parser: &mut Parser)
             parser.index += 1usize;
         } else if (parser_ident(source, tokens, parser)) {
             parser.index += 1usize;
-            while (parser_take(source, tokens, parser, "::")) {
+            if (parser_take(source, tokens, parser, "::")) {
                 let segment = parser_peek(source, tokens, parser);
                 if (segment.kind != 1u8) {
                     parser_error(source, tokens, parser, "expected qualified type name");
@@ -928,6 +928,22 @@ fn consume_closer(delimiters: &mut vec::Vec[u8], closer: u8) bool = {
     return true;
 };
 
+fn token_stream_matches(before: str, before_tokens: &vec::Vec[Token],
+                        after: str, after_tokens: &vec::Vec[Token]) bool = {
+    if (before_tokens.length != after_tokens.length) { return false; };
+    let mut index: usize = 0usize;
+    while (index < before_tokens.length) {
+        let left = before_tokens.get(index);
+        let right = after_tokens.get(index);
+        if (left.kind != right.kind || left.end - left.start != right.end - right.start) {
+            return false;
+        };
+        if (before[left.start..left.end] != after[right.start..right.end]) { return false; };
+        index += 1usize;
+    };
+    return true;
+};
+
 fn format_source(source: str, path: str) (String | i32) = {
     let mut tokens = vec::new[Token]();
     let mut out = vec::new[u8]();
@@ -1132,9 +1148,21 @@ fn format_source(source: str, path: str) (String | i32) = {
     out.length = 0usize;
     out.cap = 0usize;
     out.free();
+    let formatted = String::fromowned(bytes, length, capacity);
+    let mut check_tokens = vec::new[Token]();
+    if (!lex(formatted.view(), &mut check_tokens, path) ||
+        !token_stream_matches(source, &tokens, formatted.view(), &check_tokens)) {
+        report("{path}: internal error: formatting changed the token stream");
+        check_tokens.free();
+        formatted.free();
+        tokens.free();
+        delimiters.free();
+        return 1;
+    };
+    check_tokens.free();
     tokens.free();
     delimiters.free();
-    return String::fromowned(bytes, length, capacity);
+    return formatted;
 };
 
 fn split_lines(text: str, lines: &mut vec::Vec[SourceLine]) void = {
