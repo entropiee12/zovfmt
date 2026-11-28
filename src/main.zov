@@ -1,0 +1,477 @@
+use std::env as env;
+use std::fs as fs;
+use std::io as io;
+use std::mem as mem;
+use std::vec as vec;
+
+use <unistd.h> as u;
+
+type Token = struct {
+    kind: u8,
+    start: usize,
+    end: usize,
+    line: usize,
+};
+
+fn is_space(c: u8) bool = {
+    return c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8 ||
+           c == 11u8 || c == 12u8;
+};
+
+fn is_ident_start(c: u8) bool = {
+    return (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8) || c == 95u8;
+};
+
+fn is_ident(c: u8) bool = {
+    return is_ident_start(c) || (c >= 48u8 && c <= 57u8);
+};
+
+fn token_is(source: str, token: Token, text: str) bool = {
+    if (token.end - token.start != text.len) { return false; };
+    return source[token.start..token.end] == text;
+};
+
+fn is_word(tokens: &vec::Vec[Token], index: usize) bool = {
+    if (index >= tokens.length) { return false; };
+    let t = tokens.get(index);
+    return t.kind == 1u8 || t.kind == 2u8;
+};
+
+fn lex(source: str, tokens: &mut vec::Vec[Token]) bool = {
+    let mut i: usize = 0usize;
+    let mut line: usize = 1usize;
+    while (i < source.len) {
+        let c: u8 = source.data[i];
+        if (is_space(c)) {
+            if (c == 10u8) { line += 1usize; };
+            i += 1usize;
+            continue;
+        };
+        let start = i;
+        let start_line = line;
+        let mut kind: u8 = 4u8;
+        if (c == 47u8 && i + 1usize < source.len && source.data[i + 1usize] == 47u8) {
+            kind = 5u8;
+            i += 2usize;
+            while (i < source.len && source.data[i] != 10u8) { i += 1usize; };
+        } else if (c == 47u8 && i + 1usize < source.len && source.data[i + 1usize] == 42u8) {
+            kind = 5u8;
+            i += 2usize;
+            let mut closed = false;
+            while (i + 1usize < source.len) {
+                if (source.data[i] == 10u8) { line += 1usize; };
+                if (source.data[i] == 42u8 && source.data[i + 1usize] == 47u8) {
+                    i += 2usize;
+                    closed = true;
+                    break;
+                };
+                i += 1usize;
+            };
+            if (!closed) {
+                io::println("zovfmt: unterminated block comment at line {start_line}");
+                return false;
+            };
+        } else if (c == 34u8 || c == 39u8) {
+            kind = 2u8;
+            let quote = c;
+            i += 1usize;
+            let mut closed = false;
+            while (i < source.len) {
+                if (source.data[i] == 92u8) {
+                    if (i + 1usize < source.len) { i += 2usize; } else { i += 1usize; };
+                } else if (source.data[i] == quote) {
+                    i += 1usize;
+                    closed = true;
+                    break;
+                } else if (source.data[i] == 10u8 && quote == 34u8) {
+                    break;
+                } else {
+                    i += 1usize;
+                };
+            };
+            if (!closed) {
+                io::println("zovfmt: unterminated literal at line {start_line}");
+                return false;
+            };
+        } else if (is_ident_start(c)) {
+            kind = 1u8;
+            i += 1usize;
+            while (i < source.len && is_ident(source.data[i])) { i += 1usize; };
+        } else if (c >= 48u8 && c <= 57u8) {
+            kind = 2u8;
+            i += 1usize;
+            while (i < source.len && is_ident(source.data[i])) { i += 1usize; };
+            while (i < source.len && source.data[i] == 46u8 &&
+                   !(i + 1usize < source.len && source.data[i + 1usize] == 46u8) &&
+                   i + 1usize < source.len && source.data[i + 1usize] >= 48u8 &&
+                   source.data[i + 1usize] <= 57u8) {
+                i += 1usize;
+                while (i < source.len && is_ident(source.data[i])) { i += 1usize; };
+            };
+        } else {
+            i += 1usize;
+            if (i < source.len) {
+                let pair: str = source[start..i + 1usize];
+                if (pair == "::" || pair == "=>" || pair == ".." || pair == "==" ||
+                    pair == "!=" || pair == "<=" || pair == ">=" || pair == "&&" ||
+                    pair == "||" || pair == "+=" || pair == "-=" || pair == "*=" ||
+                    pair == "/=" || pair == "%=" || pair == "&=" || pair == "|=" ||
+                    pair == "^=" || pair == "<<" || pair == ">>" || pair == "=+" ||
+                    pair == "=-" || pair == "=*" || pair == "=/" || pair == "=%" ||
+                    pair == "=&" || pair == "=|" || pair == "=^") {
+                    i += 1usize;
+                };
+            };
+            if (c == 40u8 || c == 91u8 || c == 123u8) { kind = 6u8; };
+            if (c == 41u8 || c == 93u8 || c == 125u8) { kind = 7u8; };
+            if (c == 61u8 || c == 43u8 || c == 45u8 || c == 42u8 || c == 47u8 ||
+                c == 37u8 || c == 38u8 || c == 124u8 || c == 94u8 || c == 60u8 ||
+                c == 62u8 || c == 33u8 || c == 63u8 || c == 126u8) { kind = 3u8; };
+            if (!(is_ident_start(c) || is_space(c) || c == 34u8 || c == 39u8 ||
+                  (c >= 48u8 && c <= 57u8) || c == 40u8 || c == 41u8 || c == 91u8 ||
+                  c == 93u8 || c == 123u8 || c == 125u8 || c == 44u8 || c == 59u8 ||
+                  c == 58u8 || c == 46u8 || c == 61u8 || c == 43u8 || c == 45u8 ||
+                  c == 42u8 || c == 47u8 || c == 37u8 || c == 38u8 || c == 124u8 ||
+                  c == 94u8 || c == 60u8 || c == 62u8 || c == 33u8 || c == 63u8 ||
+                  c == 126u8)) {
+                io::println("zovfmt: unsupported character at line {start_line}");
+                return false;
+            };
+        };
+        tokens.push(Token{ kind = kind, start = start, end = i, line = start_line });
+    };
+    return true;
+};
+
+fn append_bytes(out: &mut vec::Vec[u8], text: str) void = {
+    for (let i in 0..text.len) { out.push(text.data[i]); };
+};
+
+fn put_token(out: &mut vec::Vec[u8], source: str, token: Token, indent: usize) void = {
+    if (out.length == 0usize || out.data![out.length - 1usize] == 10u8) {
+        for (let _i in 0..(indent * 4usize)) { out.push(32u8); };
+    };
+    append_bytes(out, source[token.start..token.end]);
+};
+
+fn ensure_newline(out: &mut vec::Vec[u8], blank: bool) void = {
+    if (out.length == 0usize) { return; };
+    if (out.data![out.length - 1usize] != 10u8) { out.push(10u8); };
+    if (blank && out.length > 1usize && out.data![out.length - 2usize] != 10u8) {
+        out.push(10u8);
+    };
+};
+
+fn binary_op(source: str, token: Token) bool = {
+    let t: str = source[token.start..token.end];
+    return t == "=" || t == "+" || t == "-" || t == "*" || t == "/" || t == "%" ||
+           t == "&" || t == "|" || t == "^" || t == "<" || t == ">" || t == "==" ||
+           t == "!=" || t == "<=" || t == ">=" || t == "&&" || t == "||" ||
+           t == "=+" || t == "=-" || t == "=*" || t == "=/" || t == "=%" ||
+           t == "=&" || t == "=|" || t == "=^" || t == "+=" || t == "-=" ||
+           t == "*=" || t == "/=" || t == "%=" || t == "&=" || t == "|=" ||
+           t == "^=" || t == "<<" || t == ">>" || t == "=>" || t == "orelse";
+};
+
+fn control_word(source: str, token: Token) bool = {
+    return token_is(source, token, "if") || token_is(source, token, "while") ||
+           token_is(source, token, "for") || token_is(source, token, "match");
+};
+
+fn format_source(source: str) (String | i32) = {
+    let mut tokens = vec::new[Token]();
+    let mut out = vec::new[u8]();
+    if (!lex(source, &mut tokens)) {
+        tokens.free();
+        out.free();
+        return 1;
+    };
+    let mut i: usize = 0usize;
+    let mut indent: usize = 0usize;
+    let mut braces: usize = 0usize;
+    let mut parens: usize = 0usize;
+    let mut brackets: usize = 0usize;
+    while (i < tokens.length) {
+        let token = tokens.get(i);
+        let next_exists: bool = i + 1usize < tokens.length;
+        let mut next: Token = Token{ kind = 0u8, start = 0usize, end = 0usize, line = 0usize };
+        if (next_exists) { next = tokens.get(i + 1usize); };
+        if (token.kind == 5u8) {
+            if (out.length > 0usize && out.data![out.length - 1usize] != 10u8 &&
+                out.data![out.length - 1usize] != 32u8) { out.push(32u8); };
+            put_token(&mut out, source, token, indent);
+            let comment: str = source[token.start..token.end];
+            if (comment.len >= 2usize) {
+                if (comment[1usize] == 47u8) { ensure_newline(&mut out, false); };
+                if (comment[1usize] == 42u8) { ensure_newline(&mut out, false); };
+            };
+            i += 1usize;
+            continue;
+        };
+        if (token_is(source, token, "\{")) {
+            if (out.length > 0usize && out.data![out.length - 1usize] != 10u8 &&
+                out.data![out.length - 1usize] != 32u8) { out.push(32u8); };
+            put_token(&mut out, source, token, indent);
+            if (next_exists && token_is(source, next, "}")) {
+                append_bytes(&mut out, "}");
+                i += 2usize;
+                continue;
+            };
+            braces += 1usize;
+            indent += 1usize;
+            ensure_newline(&mut out, false);
+            i += 1usize;
+            continue;
+        };
+        if (token_is(source, token, "}")) {
+            if (braces == 0usize) { io::println("zovfmt: unmatched closing brace"); tokens.free(); out.free(); return 1; };
+            braces -= 1usize;
+            if (indent > 0usize) { indent -= 1usize; };
+            ensure_newline(&mut out, false);
+            put_token(&mut out, source, token, indent);
+            if (next_exists && token_is(source, next, "else")) {
+                out.push(32u8);
+            } else if (next_exists && (token_is(source, next, ";") || token_is(source, next, ",") ||
+                                       token_is(source, next, ")") || token_is(source, next, "]"))) {
+            } else {
+                ensure_newline(&mut out, braces == 0usize);
+            };
+            i += 1usize;
+            continue;
+        };
+        if (token_is(source, token, "(")) {
+            if (i > 0usize) {
+                let prev = tokens.get(i - 1usize);
+                if ((control_word(source, prev) || token_is(source, prev, "fn")) &&
+                    out.length > 0usize && out.data![out.length - 1usize] != 32u8 &&
+                    out.data![out.length - 1usize] != 10u8) { out.push(32u8); };
+            };
+            put_token(&mut out, source, token, indent);
+            parens += 1usize;
+            i += 1usize;
+            continue;
+        };
+        if (token_is(source, token, ")")) {
+            if (parens == 0usize) { io::println("zovfmt: unmatched closing parenthesis"); tokens.free(); out.free(); return 1; };
+            put_token(&mut out, source, token, indent);
+            parens -= 1usize;
+            i += 1usize;
+            continue;
+        };
+        if (token_is(source, token, "[")) { put_token(&mut out, source, token, indent); brackets += 1usize; i += 1usize; continue; };
+        if (token_is(source, token, "]")) {
+            if (brackets == 0usize) { io::println("zovfmt: unmatched closing bracket"); tokens.free(); out.free(); return 1; };
+            put_token(&mut out, source, token, indent); brackets -= 1usize; i += 1usize; continue;
+        };
+        if (token_is(source, token, ";")) {
+            put_token(&mut out, source, token, indent);
+            if (braces > 0usize && parens == 0usize && brackets == 0usize) { ensure_newline(&mut out, false); }
+            else if (braces == 0usize) { ensure_newline(&mut out, true); }
+            else { out.push(32u8); };
+            i += 1usize;
+            continue;
+        };
+        if (token_is(source, token, ",")) {
+            put_token(&mut out, source, token, indent);
+            if (braces > 0usize && parens == 0usize && brackets == 0usize) { ensure_newline(&mut out, false); }
+            else { out.push(32u8); };
+            i += 1usize;
+            continue;
+        };
+        if (token_is(source, token, ":")) { put_token(&mut out, source, token, indent); out.push(32u8); i += 1usize; continue; };
+        if (token_is(source, token, ".") || token_is(source, token, "::")) { put_token(&mut out, source, token, indent); i += 1usize; continue; };
+        if (binary_op(source, token)) {
+            if (out.length > 0usize && out.data![out.length - 1usize] != 32u8 &&
+                out.data![out.length - 1usize] != 10u8) { out.push(32u8); };
+            put_token(&mut out, source, token, indent);
+            out.push(32u8);
+            i += 1usize;
+            continue;
+        };
+        if (i > 0usize && is_word(&tokens, i - 1usize) &&
+            out.length > 0usize && out.data![out.length - 1usize] != 32u8 &&
+            out.data![out.length - 1usize] != 10u8) { out.push(32u8); };
+        if (i > 0usize) {
+            let prev = tokens.get(i - 1usize);
+            if ((token_is(source, prev, ")") || token_is(source, prev, "]")) &&
+                (token.kind == 1u8 || token.kind == 2u8) &&
+                out.length > 0usize && out.data![out.length - 1usize] != 32u8 &&
+                out.data![out.length - 1usize] != 10u8) { out.push(32u8); };
+        };
+        put_token(&mut out, source, token, indent);
+        i += 1usize;
+    };
+    if (braces != 0usize || parens != 0usize || brackets != 0usize) {
+        io::println("zovfmt: unclosed delimiter");
+        tokens.free();
+        out.free();
+        return 1;
+    };
+    while (out.length > 0usize && out.data![out.length - 1usize] == 10u8) {
+        out.length -= 1usize;
+    };
+    if (out.length > 0usize) { out.push(10u8); };
+    let bytes: *u8 = out.data!;
+    let length = out.length;
+    let capacity = out.cap;
+    out.data = null;
+    out.length = 0usize;
+    out.cap = 0usize;
+    out.free();
+    tokens.free();
+    return String::fromowned(bytes, length, capacity);
+};
+
+fn emit_diff(path: str, before: str, after: str) void = {
+    io::println("--- {path}");
+    io::println("+++ {path} (formatted)");
+    let mut i: usize = 0usize;
+    while (i < before.len) {
+        let start = i;
+        while (i < before.len && before.data[i] != 10u8) { i += 1usize; };
+        if (i < before.len) { i += 1usize; };
+        io::print("-");
+        io::print(before[start..i]);
+        if (i == before.len && (i == 0usize || before.data[i - 1usize] != 10u8)) { io::println(""); };
+    };
+    i = 0usize;
+    while (i < after.len) {
+        let start = i;
+        while (i < after.len && after.data[i] != 10u8) { i += 1usize; };
+        if (i < after.len) { i += 1usize; };
+        io::print("+");
+        io::print(after[start..i]);
+        if (i == after.len && (i == 0usize || after.data[i - 1usize] != 10u8)) { io::println(""); };
+    };
+};
+
+fn process_file(path: str, check: bool, diff: bool) i32 = {
+    let read_result = fs::readstr(path);
+    let mut original: String = match (read_result) {
+        case let s: String => s,
+        case _ => { io::println("zovfmt: cannot read {path}"); return 2; },
+    };
+    let formatted_result = format_source(original.view());
+    let mut formatted: String = match (formatted_result) {
+        case let s: String => s,
+        case _ => { io::println("zovfmt: cannot format {path}"); original.free(); return 2; },
+    };
+    let changed: bool = original.view() != formatted.view();
+    if (changed && diff) {
+        emit_diff(path, original.view(), formatted.view());
+    } else if (changed && check) {
+        io::println("would reformat {path}");
+    } else if (changed) {
+        let temporary: String = path + ".zovfmt.tmp";
+        if (fs::exists(temporary.view())) {
+            io::println("zovfmt: temporary path already exists: {temporary}");
+            temporary.free(); original.free(); formatted.free(); return 2;
+        };
+        let write_result = fs::writestr(temporary.view(), formatted.view());
+        let wrote: bool = match (write_result) {
+            case FsError => false,
+            case _ => true,
+        };
+        if (!wrote || !fs::rename(temporary.view(), path)) {
+            fs::remove(temporary.view());
+            io::println("zovfmt: cannot replace {path}");
+            temporary.free(); original.free(); formatted.free(); return 2;
+        };
+        temporary.free();
+    };
+    original.free();
+    formatted.free();
+    if (changed && (check || diff)) { return 1; };
+    return 0;
+};
+
+fn read_stdin() String = {
+    let mut bytes = vec::new[u8]();
+    let one: [1]u8;
+    while (true) {
+        let n = u::read(0, (&one[0usize]) as *void, 1usize);
+        if (n <= 0i64) { break; };
+        bytes.push(one[0usize]);
+    };
+    let p: *u8 = bytes.data!;
+    let length = bytes.length;
+    let capacity = bytes.cap;
+    bytes.data = null;
+    bytes.length = 0usize;
+    bytes.cap = 0usize;
+    bytes.free();
+    return String::fromowned(p, length, capacity);
+};
+
+export fn main() i32 = {
+    let argc = env::argscount();
+    let mut check: bool = false;
+    let mut diff: bool = false;
+    let mut file_count: usize = 0usize;
+    let mut i: usize = 1usize;
+    while (i < argc) {
+        let arg = env::argat(i);
+        if (arg == "--help" || arg == "-h") {
+            io::println("Usage: zovfmt [--check | --diff] [PATH ...]");
+            io::println("Format Zov source files in place, or use stdin/stdout.");
+            return 0;
+        } else if (arg == "--version") {
+            io::println("zovfmt 0.1.0-dev");
+            return 0;
+        } else if (arg == "--check") {
+            check = true;
+        } else if (arg == "--diff") {
+            diff = true;
+        } else if (arg == "--") {
+            file_count += 1usize;
+        } else {
+            let mut is_path: bool = true;
+            if (arg.len > 0usize) {
+                if (arg[0usize] == 45u8) { is_path = false; };
+            };
+            if (is_path) { file_count += 1usize; }
+            else { io::println("zovfmt: unknown option {arg}"); return 2; };
+        };
+        i += 1usize;
+    };
+    if (check && diff) { io::println("zovfmt: choose either --check or --diff"); return 2; };
+    if (file_count == 0usize) {
+        let input: String = read_stdin();
+        let result = format_source(input.view());
+        let output: String = match (result) {
+            case let s: String => s,
+            case _ => { input.free(); return 2; },
+        };
+        if (check || diff) {
+            let changed = input.view() != output.view();
+            if (changed && diff) { emit_diff("<stdin>", input.view(), output.view()); };
+            if (changed && check) { io::println("stdin would reformat"); };
+            output.free(); input.free();
+            if (changed) { return 1; };
+            return 0;
+        };
+        io::print(output.view());
+        output.free(); input.free();
+        return 0;
+    };
+    let mut status: i32 = 0;
+    i = 1usize;
+    while (i < argc) {
+        let arg = env::argat(i);
+        if (arg == "--check" || arg == "--diff" || arg == "--version" ||
+            arg == "--help" || arg == "-h") {
+        } else if (arg == "--") {
+        } else {
+            let mut is_option: bool = false;
+            if (arg.len > 0usize) {
+                if (arg[0usize] == 45u8) { is_option = true; };
+            };
+            if (!is_option) {
+                let rc = process_file(arg, check, diff);
+                if (rc > status) { status = rc; };
+            };
+        };
+        i += 1usize;
+    };
+    return status;
+};
