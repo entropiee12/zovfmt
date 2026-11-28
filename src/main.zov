@@ -431,10 +431,15 @@ export fn main() i32 = {
     let mut check: bool = false;
     let mut diff: bool = false;
     let mut file_count: usize = 0usize;
+    let mut positional_only: bool = false;
     let mut i: usize = 1usize;
     while (i < argc) {
         let arg = env::argat(i);
-        if (arg == "--help" || arg == "-h") {
+        if (arg == "--" && !positional_only) {
+            positional_only = true;
+        } else if (positional_only) {
+            file_count += 1usize;
+        } else if (arg == "--help" || arg == "-h") {
             io::println("Usage: zovfmt [--check | --diff] [PATH ...]");
             io::println("Format Zov source files in place, or use stdin/stdout.");
             return 0;
@@ -445,8 +450,6 @@ export fn main() i32 = {
             check = true;
         } else if (arg == "--diff") {
             diff = true;
-        } else if (arg == "--") {
-            file_count += 1usize;
         } else {
             let mut is_path: bool = true;
             if (arg.len > 0usize) {
@@ -478,12 +481,17 @@ export fn main() i32 = {
         return 0;
     };
     let mut status: i32 = 0;
+    positional_only = false;
     i = 1usize;
     while (i < argc) {
         let arg = env::argat(i);
-        if (arg == "--check" || arg == "--diff" || arg == "--version" ||
+        if (arg == "--" && !positional_only) {
+            positional_only = true;
+        } else if (positional_only) {
+            let rc = process_file(arg, check, diff);
+            if (rc > status) { status = rc; };
+        } else if (arg == "--check" || arg == "--diff" || arg == "--version" ||
             arg == "--help" || arg == "-h") {
-        } else if (arg == "--") {
         } else {
             let mut is_option: bool = false;
             if (arg.len > 0usize) {
