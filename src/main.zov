@@ -7,7 +7,6 @@ use std::vec as vec;
 use <unistd.h> as u;
 use <stdio.h> as c;
 use <stdlib.h> as stdlib;
-use <sys/stat.h> as st;
 use <dirent.h> as d;
 use <include/zovfmt_dirent.h> as zdir;
 
@@ -1349,7 +1348,7 @@ fn is_symlink(path: str) bool = {
     return result >= 0i64;
 };
 
-fn write_atomic(path: str, contents: str, mode: u16) bool = {
+fn write_atomic(path: str, contents: str, mode: u32) bool = {
     let pattern: String = path + ".zovfmt.XXXXXX";
     let template: String = pattern + "\0";
     let descriptor: i32 = stdlib::mkstemp(template.view().data as *void);
@@ -1365,7 +1364,7 @@ fn write_atomic(path: str, contents: str, mode: u16) bool = {
     let stream: *c::FILE = raw!;
     let wrote: usize = c::fwrite(contents.data as *void, 1usize, contents.len, stream);
     let flushed: bool = c::fflush(stream) == 0;
-    let permissions_set: bool = st::fchmod(descriptor, mode) == 0;
+    let permissions_set: bool = zdir::zovfmt_fchmod(descriptor, mode) == 0;
     let closed: bool = c::fclose(stream) == 0;
     let mut renamed: bool = false;
     if (wrote == contents.len && flushed && permissions_set && closed) {
@@ -1403,7 +1402,7 @@ fn process_file(path: str, check: bool, diff: bool) i32 = {
     } else if (changed && check) {
         report("would reformat {path}");
     } else if (changed) {
-        if (!write_atomic(path, formatted.view(), original_mode[0usize] as u16)) {
+        if (!write_atomic(path, formatted.view(), original_mode[0usize])) {
             report("zovfmt: cannot replace {path}");
             original.free(); formatted.free(); return 2;
         };

@@ -21,4 +21,9 @@ static inline int zovfmt_stat_mode(const char *path, unsigned int *mode_out)
     return 0;
 }
 
+static inline int zovfmt_fchmod(int fd, unsigned int mode)
+{
+    return fchmod(fd, (mode_t)mode);
+}
+
 #endif
