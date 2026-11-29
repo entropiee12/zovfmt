@@ -1,12 +1,16 @@
 ZOV ?= zov
 OUTPUT ?= zovfmt
 
-.PHONY: all clean
+.PHONY: all test clean
 
 all: $(OUTPUT)
 
-$(OUTPUT): src/main.zov
-	$(ZOV) src/main.zov -o $(OUTPUT)
+test: $(OUTPUT)
+	./tests/smoke.sh
+
+$(OUTPUT): src/main.zov zov.toml include/zovfmt_dirent.h
+	$(ZOV) build
+	cp target/zovfmt $(OUTPUT)
 
 clean:
-	rm -f $(OUTPUT)
+	rm -f $(OUTPUT) target/zovfmt

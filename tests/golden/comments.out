@@ -1,0 +1,5 @@
+// top
+fn answer() i32 = { // open
+    return 42; /* answer */
+}; // close
+// eof

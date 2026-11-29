@@ -9,6 +9,7 @@ use <stdio.h> as c;
 use <stdlib.h> as stdlib;
 use <sys/stat.h> as st;
 use <dirent.h> as d;
+use <include/zovfmt_dirent.h> as zdir;
 
 type Token = struct {
     kind: u8,
@@ -26,6 +27,7 @@ type SourceLine = struct {
 type Parser = struct {
     index: usize,
     failed: bool,
+    layout: *u8,
     path: str,
 };
 
@@ -261,7 +263,13 @@ fn parser_skip_comments(_source: str, tokens: &vec::Vec[Token], parser: &mut Par
 fn parser_peek(source: str, tokens: &vec::Vec[Token], parser: &mut Parser) Token = {
     parser_skip_comments(source, tokens, parser);
     if (parser.index < tokens.length) { return tokens.get(parser.index); };
-    return Token{ kind = 0u8, start = source.len, end = source.len, line = 1usize, column = 1usize };
+    let mut line: usize = 1usize;
+    let mut column: usize = 1usize;
+    for (let i in 0..source.len) {
+        if (source.data[i] == 10u8) { line += 1usize; column = 1usize; }
+        else { column += 1usize; };
+    };
+    return Token{ kind = 0u8, start = source.len, end = source.len, line = line, column = column };
 };
 
 fn parser_at(source: str, tokens: &vec::Vec[Token], parser: &mut Parser, text: str) bool = {
@@ -336,9 +344,11 @@ fn parser_parse_type(source: str, tokens: &vec::Vec[Token], parser: &mut Parser)
         return parser_parse_type(source, tokens, parser);
     };
     if (parser_take(source, tokens, parser, "*")) {
+        parser.layout[parser.index - 1usize] = 3u8;
         return parser_parse_type(source, tokens, parser);
     };
     if (parser_take(source, tokens, parser, "&")) {
+        parser.layout[parser.index - 1usize] = 3u8;
         parser_take(source, tokens, parser, "mut");
         return parser_parse_type(source, tokens, parser);
     };
@@ -360,6 +370,7 @@ fn parser_parse_type(source: str, tokens: &vec::Vec[Token], parser: &mut Parser)
             parser.index += 1usize;
             if (!parser_expect(source, tokens, parser, "]")) { return false; };
         };
+        parser.layout[parser.index - 1usize] = 4u8;
         return parser_parse_type(source, tokens, parser);
     };
     let token = parser_peek(source, tokens, parser);
@@ -497,6 +508,32 @@ fn parser_parse_primary(source: str, tokens: &vec::Vec[Token], parser: &mut Pars
     return false;
 };
 
+fn parser_bracket_is_type_args(source: str, tokens: &vec::Vec[Token], parser: &mut Parser) bool = {
+    if (!parser_at(source, tokens, parser, "[")) { return false; };
+    let mut index = parser.index + 1usize;
+    let mut depth: usize = 1usize;
+    while (index < tokens.length) {
+        let token = tokens.get(index);
+        if (token.kind == 5u8) { index += 1usize; continue; };
+        if (token_is(source, token, "[")) {
+            depth += 1usize;
+        } else if (token_is(source, token, "]")) {
+            depth -= 1usize;
+            if (depth == 0usize) {
+                index += 1usize;
+                while (index < tokens.length && tokens.get(index).kind == 5u8) {
+                    index += 1usize;
+                };
+                if (index >= tokens.length) { return false; };
+                let next = tokens.get(index);
+                return token_is(source, next, "(") || token_is(source, next, "\{");
+            };
+        };
+        index += 1usize;
+    };
+    return false;
+};
+
 fn parser_parse_postfix(source: str, tokens: &vec::Vec[Token], parser: &mut Parser) bool = {
     if (!parser_parse_primary(source, tokens, parser)) { return false; };
     while (!parser.failed) {
@@ -512,6 +549,7 @@ fn parser_parse_postfix(source: str, tokens: &vec::Vec[Token], parser: &mut Pars
             continue;
         };
         if (parser_take(source, tokens, parser, "\{")) {
+            parser.layout[parser.index - 1usize] = 1u8;
             if (!parser_at(source, tokens, parser, "}")) {
                 while (!parser.failed) {
                     if (parser_take(source, tokens, parser, "..")) {
@@ -526,6 +564,17 @@ fn parser_parse_postfix(source: str, tokens: &vec::Vec[Token], parser: &mut Pars
                 };
             };
             if (!parser_expect(source, tokens, parser, "}")) { return false; };
+            continue;
+        };
+        // Generic calls and struct literals use explicit bracketed type arguments.
+        // Their following call or literal delimiter distinguishes them from indexing.
+        if (parser_bracket_is_type_args(source, tokens, parser)) {
+            parser_take(source, tokens, parser, "[");
+            if (!parser_parse_type(source, tokens, parser)) { return false; };
+            while (parser_take(source, tokens, parser, ",")) {
+                if (!parser_parse_type(source, tokens, parser)) { return false; };
+            };
+            if (!parser_expect(source, tokens, parser, "]")) { return false; };
             continue;
         };
         if (parser_take(source, tokens, parser, "[")) {
@@ -565,6 +614,7 @@ fn parser_parse_unary(source: str, tokens: &vec::Vec[Token], parser: &mut Parser
     if (parser_take(source, tokens, parser, "*") || parser_take(source, tokens, parser, "-") ||
         parser_take(source, tokens, parser, "!") || parser_take(source, tokens, parser, "&") ||
         parser_take(source, tokens, parser, "~")) {
+        parser.layout[parser.index - 1usize] = 3u8;
         parser_take(source, tokens, parser, "mut");
         return parser_parse_unary(source, tokens, parser);
     };
@@ -578,6 +628,7 @@ fn parser_parse_binary(source: str, tokens: &vec::Vec[Token], parser: &mut Parse
         let token = parser_peek(source, tokens, parser);
         let precedence = parser_precedence(source, token);
         if (precedence < minimum || precedence == 0usize) { break; };
+        parser.layout[parser.index] = 2u8;
         parser.index += 1usize;
         if (!parser_parse_binary(source, tokens, parser, precedence + 1usize)) { return false; };
     };
@@ -831,6 +882,7 @@ fn parser_parse_function(source: str, tokens: &vec::Vec[Token], parser: &mut Par
     };
     if (!parser_expect(source, tokens, parser, ")")) { return false; };
     if (!parser_at(source, tokens, parser, "=")) {
+        if (parser_at(source, tokens, parser, "(")) { parser.layout[parser.index] = 5u8; };
         if (!parser_parse_type(source, tokens, parser)) { return false; };
     };
     if (!parser_expect(source, tokens, parser, "=")) { return false; };
@@ -839,9 +891,11 @@ fn parser_parse_function(source: str, tokens: &vec::Vec[Token], parser: &mut Par
     return true;
 };
 
-fn parser_parse_program(source: str, tokens: &vec::Vec[Token], path: str) bool = {
-    let mut parser = Parser{ index = 0usize, failed = false, path = path };
+fn parser_parse_program(source: str, tokens: &vec::Vec[Token], path: str, layout: *u8) bool = {
+    let mut parser = Parser{ layout = layout, index = 0usize, failed = false, path = path };
     while (!parser.failed && parser.index < tokens.length) {
+        parser_skip_comments(source, tokens, &mut parser);
+        if (parser.index == tokens.length) { break; };
         if (parser_take(source, tokens, &mut parser, "export")) {
         };
         if (parser_take(source, tokens, &mut parser, "use")) {
@@ -955,7 +1009,10 @@ fn format_source(source: str, path: str) (String | i32) = {
         delimiters.free();
         return 1;
     };
-    if (!parser_parse_program(source, &tokens, path)) {
+    let layout = mem::alloc[u8](tokens.length + 1usize);
+    defer mem::freeptr[u8](layout);
+    for (let j in 0..tokens.length) { layout[j] = 0u8; };
+    if (!parser_parse_program(source, &tokens, path, layout)) {
         tokens.free();
         out.free();
         delimiters.free();
@@ -1023,7 +1080,8 @@ fn format_source(source: str, path: str) (String | i32) = {
             continue;
         };
         if (token_is(source, token, "\{")) {
-            if (out.length > 0usize && out.data![out.length - 1usize] != 10u8 &&
+            if (layout[i] != 1u8 &&
+                out.length > 0usize && out.data![out.length - 1usize] != 10u8 &&
                 out.data![out.length - 1usize] != 32u8) { out.push(32u8); };
             put_token(&mut out, source, token, indent, &mut continuation);
             delimiters.push(123u8);
@@ -1038,7 +1096,9 @@ fn format_source(source: str, path: str) (String | i32) = {
             };
             braces += 1usize;
             indent += 1usize;
-            ensure_newline(&mut out, false);
+            if (!next_exists || next.kind != 5u8 || next.line != token.line) {
+                ensure_newline(&mut out, false);
+            };
             i += 1usize;
             continue;
         };
@@ -1050,7 +1110,8 @@ fn format_source(source: str, path: str) (String | i32) = {
             if (indent > 0usize) { indent -= 1usize; };
             ensure_newline(&mut out, false);
             put_token(&mut out, source, token, indent, &mut continuation);
-            if (next_exists && token_is(source, next, "else")) {
+            if (next_exists && (token_is(source, next, "else") ||
+                (next.kind == 5u8 && next.line == token.line))) {
                 out.push(32u8);
             } else if (next_exists && (token_is(source, next, ";") || token_is(source, next, ",") ||
                                        token_is(source, next, ")") || token_is(source, next, "]"))) {
@@ -1063,7 +1124,24 @@ fn format_source(source: str, path: str) (String | i32) = {
         if (token_is(source, token, "(")) {
             if (i > 0usize) {
                 let prev = tokens.get(i - 1usize);
-                if ((control_word(source, prev) || token_is(source, prev, "fn")) &&
+                // Zov embeds the assertion expression verbatim in panic diagnostics.
+                if (token_is(source, prev, "assert")) {
+                    let mut end = i + 1usize;
+                    let mut depth: usize = 1usize;
+                    while (end < tokens.length) {
+                        let part = tokens.get(end);
+                        if (token_is(source, part, "(")) { depth += 1usize; };
+                        if (token_is(source, part, ")")) { depth -= 1usize; };
+                        if (depth == 0usize) { break; };
+                        end += 1usize;
+                    };
+                    if (end < tokens.length) {
+                        append_bytes(&mut out, source[token.start..tokens.get(end).end]);
+                        i = end + 1usize;
+                        continue;
+                    };
+                };
+                if ((layout[i] == 5u8 || control_word(source, prev) || token_is(source, prev, "fn")) &&
                     out.length > 0usize && out.data![out.length - 1usize] != 32u8 &&
                     out.data![out.length - 1usize] != 10u8) { out.push(32u8); };
             };
@@ -1091,7 +1169,8 @@ fn format_source(source: str, path: str) (String | i32) = {
         };
         if (token_is(source, token, ";")) {
             put_token(&mut out, source, token, indent, &mut continuation);
-            if (braces > 0usize && parens == 0usize && brackets == 0usize) { ensure_newline(&mut out, false); }
+            if (next_exists && next.kind == 5u8 && next.line == token.line) { out.push(32u8); }
+            else if (braces > 0usize && parens == 0usize && brackets == 0usize) { ensure_newline(&mut out, false); }
             else if (braces == 0usize) { ensure_newline(&mut out, true); }
             else { out.push(32u8); };
             i += 1usize;
@@ -1099,7 +1178,8 @@ fn format_source(source: str, path: str) (String | i32) = {
         };
         if (token_is(source, token, ",")) {
             put_token(&mut out, source, token, indent, &mut continuation);
-            if (braces > 0usize && parens == 0usize && brackets == 0usize) { ensure_newline(&mut out, false); }
+            if (next_exists && next.kind == 5u8 && next.line == token.line) { out.push(32u8); }
+            else if (braces > 0usize && parens == 0usize && brackets == 0usize) { ensure_newline(&mut out, false); }
             else if ((parens > 0usize || brackets > 0usize) && current_line_width(&mut out) >= 100usize) {
                 ensure_newline(&mut out, false);
                 continuation = true;
@@ -1109,7 +1189,20 @@ fn format_source(source: str, path: str) (String | i32) = {
         };
         if (token_is(source, token, ":")) { put_token(&mut out, source, token, indent, &mut continuation); out.push(32u8); i += 1usize; continue; };
         if (token_is(source, token, ".") || token_is(source, token, "::")) { put_token(&mut out, source, token, indent, &mut continuation); i += 1usize; continue; };
+        if (layout[i] == 3u8 || token_is(source, token, "..")) {
+            if (layout[i] == 3u8 && i > 0usize && is_word(&tokens, i - 1usize) &&
+                out.length > 0usize && out.data![out.length - 1usize] != 32u8) { out.push(32u8); };
+            put_token(&mut out, source, token, indent, &mut continuation);
+            i += 1usize;
+            continue;
+        };
         if (binary_op(source, token)) {
+            if (layout[i] == 2u8 && next_exists &&
+                current_line_width(&mut out) + (token.end - token.start) +
+                (next.end - next.start) + 2usize > 100usize) {
+                ensure_newline(&mut out, false);
+                continuation = true;
+            };
             if (out.length > 0usize && out.data![out.length - 1usize] != 32u8 &&
                 out.data![out.length - 1usize] != 10u8) { out.push(32u8); };
             put_token(&mut out, source, token, indent, &mut continuation);
@@ -1122,7 +1215,7 @@ fn format_source(source: str, path: str) (String | i32) = {
             out.data![out.length - 1usize] != 10u8) { out.push(32u8); };
         if (i > 0usize) {
             let prev = tokens.get(i - 1usize);
-            if ((token_is(source, prev, ")") || token_is(source, prev, "]")) &&
+            if (layout[i - 1usize] != 4u8 && (token_is(source, prev, ")") || token_is(source, prev, "]")) &&
                 (token.kind == 1u8 || token.kind == 2u8) &&
                 out.length > 0usize && out.data![out.length - 1usize] != 32u8 &&
                 out.data![out.length - 1usize] != 10u8) { out.push(32u8); };
@@ -1141,7 +1234,7 @@ fn format_source(source: str, path: str) (String | i32) = {
     while (out.length > 0usize && out.data![out.length - 1usize] == 10u8) {
         out.length -= 1usize;
     };
-    if (out.length > 0usize) { out.push(10u8); };
+    out.push(10u8);
     let bytes: *u8 = out.data!;
     let length = out.length;
     let capacity = out.cap;
@@ -1256,19 +1349,11 @@ fn is_symlink(path: str) bool = {
     return result >= 0i64;
 };
 
-fn write_atomic(path: str, contents: str) bool = {
+fn write_atomic(path: str, contents: str, mode: u16) bool = {
     let pattern: String = path + ".zovfmt.XXXXXX";
     let template: String = pattern + "\0";
     let descriptor: i32 = stdlib::mkstemp(template.view().data as *void);
     if (descriptor < 0) {
-        pattern.free(); template.free(); return false;
-    };
-    let mask: u16 = st::umask(0u16);
-    st::umask(mask);
-    let mode: u16 = 438u16 & ~mask;
-    if (st::fchmod(descriptor, mode) != 0) {
-        u::close(descriptor);
-        u::unlink(template.view().data as *void);
         pattern.free(); template.free(); return false;
     };
     let raw: nullable *c::FILE = c::fdopen(descriptor, "wb");
@@ -1280,9 +1365,10 @@ fn write_atomic(path: str, contents: str) bool = {
     let stream: *c::FILE = raw!;
     let wrote: usize = c::fwrite(contents.data as *void, 1usize, contents.len, stream);
     let flushed: bool = c::fflush(stream) == 0;
+    let permissions_set: bool = st::fchmod(descriptor, mode) == 0;
     let closed: bool = c::fclose(stream) == 0;
     let mut renamed: bool = false;
-    if (wrote == contents.len && flushed && closed) {
+    if (wrote == contents.len && flushed && permissions_set && closed) {
         renamed = fs::rename(template.view()[0..pattern.len()], path);
     };
     if (!renamed) { u::unlink(template.view().data as *void); };
@@ -1295,6 +1381,12 @@ fn process_file(path: str, check: bool, diff: bool) i32 = {
         report("zovfmt: skipping symbolic link {path}");
         return 0;
     };
+    let c_path: String = path + "\0";
+    let original_mode: [1]u32;
+    let stat_result = zdir::zovfmt_stat_mode(c_path.view().data as *void,
+                                             (&original_mode[0usize]) as *void);
+    c_path.free();
+    if (stat_result != 0) { report("zovfmt: expected a readable regular file at {path}"); return 2; };
     let read_result = fs::readstr(path);
     let mut original: String = match (read_result) {
         case let s: String => s,
@@ -1311,7 +1403,7 @@ fn process_file(path: str, check: bool, diff: bool) i32 = {
     } else if (changed && check) {
         report("would reformat {path}");
     } else if (changed) {
-        if (!write_atomic(path, formatted.view())) {
+        if (!write_atomic(path, formatted.view(), original_mode[0usize] as u16)) {
             report("zovfmt: cannot replace {path}");
             original.free(); formatted.free(); return 2;
         };
@@ -1360,10 +1452,9 @@ fn process_directory(path: str, check: bool, diff: bool) i32 = {
     let directory: *d::DIR = raw!;
     let mut status: i32 = 0;
     while (true) {
-        let entry_raw: nullable *d::dirent = d::readdir(directory);
+        let entry_raw: nullable *i8 = zdir::zovfmt_readdir_name(directory);
         if (entry_raw == null) { break; };
-        let entry: *d::dirent = entry_raw!;
-        let name_pointer: *u8 = entry.d_name as *u8;
+        let name_pointer: *u8 = entry_raw! as *u8;
         let mut name_length: usize = 0usize;
         while (name_pointer[name_length] != 0u8) { name_length += 1usize; };
         if (name_length == 0usize) { continue; };
@@ -1384,13 +1475,14 @@ fn process_directory(path: str, check: bool, diff: bool) i32 = {
     return status;
 };
 
-fn read_stdin() String = {
+fn read_stdin() (String | i32) = {
     let mut bytes = vec::new[u8]();
-    let one: [1]u8;
+    let chunk: [8192]u8;
     while (true) {
-        let n = u::read(0, (&one[0usize]) as *void, 1usize);
-        if (n <= 0i64) { break; };
-        bytes.push(one[0usize]);
+        let n = u::read(0, (&chunk[0usize]) as *void, 8192usize);
+        if (n < 0i64) { bytes.free(); return 2; };
+        if (n == 0i64) { break; };
+        for (let i in 0..(n as usize)) { bytes.push(chunk[i]); };
     };
     let p: *u8 = bytes.data!;
     let length = bytes.length;
@@ -1446,7 +1538,11 @@ export fn main() i32 = {
     };
     if (check && diff) { report("zovfmt: choose either --check or --diff"); return 2; };
     if (file_count == 0usize) {
-        let input: String = read_stdin();
+        let input_result = read_stdin();
+        let input: String = match (input_result) {
+            case let s: String => s,
+            case _ => { report("{stdin_filepath}: cannot read stdin"); return 2; },
+        };
         let result = format_source(input.view(), stdin_filepath);
         let output: String = match (result) {
             case let s: String => s,
@@ -1454,8 +1550,8 @@ export fn main() i32 = {
         };
         if (check || diff) {
             let changed = input.view() != output.view();
-            if (changed && diff) { emit_diff("<stdin>", input.view(), output.view()); };
-            if (changed && check) { report("stdin would reformat"); };
+            if (changed && diff) { emit_diff(stdin_filepath, input.view(), output.view()); };
+            if (changed && check) { report("would reformat {stdin_filepath}"); };
             output.free(); input.free();
             if (changed) { return 1; };
             return 0;

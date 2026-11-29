@@ -1,0 +1,11 @@
+use std::vec as vec;
+use <sys/stat.h> as st;
+type pair[T] = struct {left:T,right:T};
+type choice=enum{first,second};
+fn example(items:[]i32, pointer:*i32, borrow:&mut pair[i32]) (i32 | void)={
+let value=pair[i32]{left=1,right=2};
+let slice=items[0..1];
+if(true){while(false){break;};}else{for(let n in 0..2){continue;};};
+return value.left;
+};
+test "nested calls"{assert((1+2)==3);};

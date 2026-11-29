@@ -1,0 +1,123 @@
+#!/bin/sh
+set -eu
+
+script_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+formatter=${ZOVFMT:-"$script_dir/zovfmt"}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/zovfmt-smoke.XXXXXX")
+trap 'rm -rf "$tmpdir"' EXIT HUP INT TERM
+
+tree="$tmpdir/tree"
+mkdir -p "$tree/nested" "$tmpdir/outside"
+
+printf 'fn main()void={io::println("ok");};\n' > "$tree/nested/main.zov"
+printf 'leave this file alone\n' > "$tree/notes.txt"
+printf 'fn external()void={}\n' > "$tmpdir/outside/linked.zov"
+ln -s "$tmpdir/outside/linked.zov" "$tree/nested/linked.zov"
+ln -s "$tmpdir/outside" "$tree/linked-directory"
+chmod 751 "$tree/nested/main.zov"
+
+cp "$tree/nested/main.zov" "$tmpdir/original.zov"
+if "$formatter" --check "$tree/nested/main.zov"; then
+    echo "--check missed an unformatted file" >&2
+    exit 1
+else
+    status=$?
+    test "$status" -eq 1
+fi
+cmp "$tmpdir/original.zov" "$tree/nested/main.zov"
+
+if "$formatter" --diff "$tree/nested/main.zov" > "$tmpdir/diff.out"; then
+    echo "--diff returned success for changed output" >&2
+    exit 1
+else
+    status=$?
+    test "$status" -eq 1
+fi
+cmp "$tmpdir/original.zov" "$tree/nested/main.zov"
+
+# Explicit generic arguments use brackets before the call, not indexing.
+cat > "$tmpdir/generic.zov" <<'EOF'
+type Pair[T, U] = struct { first: T, second: U };
+type Point = struct { x: i32, y: i32 };
+fn generic()void={let items=vec::new[Token]();let pair=Pair[i32,f64]{first=1,second=2.5};let point=Point{x=1,y=2};};
+EOF
+if "$formatter" --diff "$tmpdir/generic.zov" > "$tmpdir/generic.diff"; then
+    echo "--diff missed generic-call formatting" >&2
+    exit 1
+else
+    status=$?
+    test "$status" -eq 1
+fi
+grep -F 'vec::new[Token]()' "$tmpdir/generic.diff" >/dev/null
+grep -F 'Pair[i32, f64]{' "$tmpdir/generic.diff" >/dev/null
+grep -F 'Point{' "$tmpdir/generic.diff" >/dev/null
+"$formatter" "$tmpdir/generic.zov"
+"$formatter" --check "$tmpdir/generic.zov"
+
+cat > "$tmpdir/comments.zov" <<'EOF'
+type Item = struct { value: i32, // field note
+};
+fn comments()void={let item=Item{value=1}; // initializer note
+return; // statement note
+};
+EOF
+if "$formatter" --diff "$tmpdir/comments.zov" > "$tmpdir/comments.diff"; then
+    echo "--diff missed comment-layout changes" >&2
+    exit 1
+else
+    status=$?
+    test "$status" -eq 1
+fi
+grep -F 'value: i32, // field note' "$tmpdir/comments.diff" >/dev/null
+grep -F '}; // initializer note' "$tmpdir/comments.diff" >/dev/null
+grep -F 'return; // statement note' "$tmpdir/comments.diff" >/dev/null
+
+"$formatter" "$tree"
+
+cat > "$tmpdir/expected.zov" <<'EOF'
+fn main() void = {
+    io::println("ok");
+};
+EOF
+cmp "$tmpdir/expected.zov" "$tree/nested/main.zov"
+test "$(cat "$tree/notes.txt")" = "leave this file alone"
+test "$(cat "$tmpdir/outside/linked.zov")" = 'fn external()void={}'
+
+case $(uname -s) in
+    Darwin) mode=$(stat -f '%Lp' "$tree/nested/main.zov") ;;
+    *) mode=$(stat -c '%a' "$tree/nested/main.zov") ;;
+esac
+test "$mode" = 751
+
+"$formatter" --check "$tree"
+
+printf 'fn stdin()void={};\n' | "$formatter" --stdin-filepath example.zov > "$tmpdir/stdin.out"
+printf 'fn stdin() void = {};\n' > "$tmpdir/stdin.expected"
+cmp "$tmpdir/stdin.expected" "$tmpdir/stdin.out"
+
+printf 'fn broken()void={\n' > "$tmpdir/broken.zov"
+if "$formatter" --check "$tmpdir/broken.zov"; then
+    echo "malformed source was accepted" >&2
+    exit 1
+else
+    status=$?
+    test "$status" -eq 2
+fi
+
+for input in "$script_dir"/tests/golden/*.in; do
+    "$formatter" < "$input" > "$tmpdir/golden.out"
+    cmp "${input%.in}.out" "$tmpdir/golden.out"
+    "$formatter" --check < "$tmpdir/golden.out"
+done
+
+cp "$tmpdir/broken.zov" "$tmpdir/broken.original"
+cp "$tmpdir/original.zov" "$tmpdir/later.zov"
+if "$formatter" "$tmpdir/broken.zov" "$tmpdir/later.zov"; then
+    exit 1
+else
+    test "$?" -eq 2
+fi
+cmp "$tmpdir/broken.original" "$tmpdir/broken.zov"
+cmp "$tmpdir/expected.zov" "$tmpdir/later.zov"
+
+printf '%s\n' 'zovfmt smoke tests passed' 
