@@ -1384,9 +1384,9 @@ fn process_file(path: str, check: bool, diff: bool) i32 = {
     let original_mode: [1]u32;
     let stat_result = zdir::zovfmt_stat_mode(c_path.view().data as *void,
                                              (&original_mode[0usize]) as *void);
-    c_path.free();
+    defer c_path.free();
     if (stat_result != 0) { report("zovfmt: expected a readable regular file at {path}"); return 2; };
-    let read_result = fs::readstr(path);
+    let read_result = fs::readstr(c_path.view());
     let mut original: String = match (read_result) {
         case let s: String => s,
         case _ => { report("zovfmt: cannot read {path}"); return 2; },
