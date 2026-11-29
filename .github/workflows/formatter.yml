@@ -1,0 +1,21 @@
+name: Formatter compatibility
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  compatibility:
+    strategy:
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: entropiee12/zov
+          ref: a9965c5beb405bd4e371639c642a05964ca2fd71
+          path: compiler
+      - run: make -C compiler USE_LIBTCC=0 zov
+      - run: make ZOV="$PWD/compiler/zov"
+      - run: sh tests/smoke.sh
+      - run: python3 tests/corpus.py compiler/zov
