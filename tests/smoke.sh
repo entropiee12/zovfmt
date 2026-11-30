@@ -26,6 +26,7 @@ else
     test "$status" -eq 1
 fi
 cmp "$tmpdir/original.zov" "$tree/nested/main.zov"
+test "$tree/nested/main.zov" -ef "$tmpdir/original-inode.zov"
 
 if "$formatter" --diff "$tree/nested/main.zov" > "$tmpdir/diff.out"; then
     echo "--diff returned success for changed output" >&2
@@ -35,6 +36,8 @@ else
     test "$status" -eq 1
 fi
 cmp "$tmpdir/original.zov" "$tree/nested/main.zov"
+test "$tree/nested/main.zov" -ef "$tmpdir/original-inode.zov"
+test -z "$(find "$tree" -name '*.zovfmt.*' -print)"
 
 # Explicit generic arguments use brackets before the call, not indexing.
 cat > "$tmpdir/generic.zov" <<'EOF'
@@ -104,6 +107,24 @@ case $(uname -s) in
 esac
 test "$mode" = 751
 
+# Force the temporary file's write or flush to fail after mkstemp succeeds.
+cp "$tmpdir/original.zov" "$tmpdir/write-failure.zov"
+ln "$tmpdir/write-failure.zov" "$tmpdir/write-failure-original.zov"
+if failure=$(
+    trap '' XFSZ || exit 1
+    ulimit -f 0 || exit 1
+    "$formatter" "$tmpdir/write-failure.zov" 2>&1
+); then
+    echo "formatting succeeded despite the file-size limit" >&2
+    exit 1
+else
+    test "$?" -eq 2
+fi
+printf '%s\n' "$failure" | grep -F 'zovfmt: cannot replace ' >/dev/null
+cmp "$tmpdir/original.zov" "$tmpdir/write-failure.zov"
+test "$tmpdir/write-failure.zov" -ef "$tmpdir/write-failure-original.zov"
+test -z "$(find "$tmpdir" -name '*.zovfmt.*' -print)"
+
 "$formatter" --check "$tree"
 
 printf 'fn stdin()void={};\n' | "$formatter" --stdin-filepath example.zov > "$tmpdir/stdin.out"
@@ -130,6 +151,12 @@ else
 fi
 
 for invalid in \
+    'fn bad() void = { @; };' \
+    'fn bad() void = { let item = "unclosed; };' \
+    "fn bad() void = { let item = 'x; };" \
+    'fn bad() void = { /* unclosed };' \
+    'fn bad() void = { assert(true]; };' \
+    'fn bad() void = { let item = ; };' \
     'type Choice = enum { First = 1.5 };' \
     'type Choice = enum { First = 1e2 };' \
     'fn bad() void = { let item = 1{field = 2}; };' \
@@ -137,6 +164,7 @@ for invalid in \
 do
     printf '%s\n' "$invalid" > "$tmpdir/invalid.zov"
     cp "$tmpdir/invalid.zov" "$tmpdir/invalid.original"
+    ln "$tmpdir/invalid.zov" "$tmpdir/invalid-inode.zov"
     if "$formatter" "$tmpdir/invalid.zov"; then
         echo "malformed source was accepted: $invalid" >&2
         exit 1
@@ -144,7 +172,10 @@ do
         test "$?" -eq 2
     fi
     cmp "$tmpdir/invalid.original" "$tmpdir/invalid.zov"
+    test "$tmpdir/invalid.zov" -ef "$tmpdir/invalid-inode.zov"
+    rm "$tmpdir/invalid-inode.zov"
 done
+test -z "$(find "$tmpdir" -name '*.zovfmt.*' -print)"
 
 for input in "$script_dir"/tests/golden/*.in "$script_dir"/tests/differential/*.zov; do
     "$formatter" < "$input" > "$tmpdir/golden.out"
