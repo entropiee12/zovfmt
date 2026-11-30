@@ -6,7 +6,7 @@ Read the [README](README.md) for setup and repository-specific commands. Create 
 
 Run `make test` with the supported Zov compiler. For syntax or formatting changes, also run `python3 tests/corpus.py /path/to/zov/zov` against the CI-pinned compiler.
 
-Before opening or updating a pull request, run `python3 /path/to/zov/pr_ready.py` from a Zov compiler checkout. Use this repository’s pinned compiler for its own checks. If the pin predates the shared script, run the script on the current compiler checkout and record both revisions.
+Before opening or updating a pull request, run `./pr_ready.py` from the root of a Zov compiler checkout. Use this repository’s pinned compiler for its own checks. If the pin predates the shared script, run the script on the current compiler checkout and record both revisions.
 
 ## Pull request standard
 
