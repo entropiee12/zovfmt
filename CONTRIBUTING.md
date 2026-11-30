@@ -4,7 +4,7 @@ Read the [README](README.md) for setup and repository-specific commands. Create 
 
 ## Verification
 
-Run `make test` with the supported Zov compiler. For syntax or formatting changes, also run `python3 tests/corpus.py ../zov/zov (with this repository and the Zov compiler cloned as sibling directories)` against the CI-pinned compiler.
+Run `make test` with the supported Zov compiler. For syntax or formatting changes, also run `python3 tests/corpus.py ../zov/zov` (with this repository and the Zov compiler cloned as sibling directories) against the CI-pinned compiler.
 
 With this repository cloned beside `zov`, run `cd ../zov && python3 ./pr_ready.py` from this repository’s root before opening or updating a pull request. Use this repository’s pinned compiler for its own checks. If the pin predates the shared script, run the script from the current compiler checkout and record both revisions.
 
