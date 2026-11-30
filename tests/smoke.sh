@@ -15,6 +15,7 @@ printf 'fn external()void={}\n' > "$tmpdir/outside/linked.zov"
 ln -s "$tmpdir/outside/linked.zov" "$tree/nested/linked.zov"
 ln -s "$tmpdir/outside" "$tree/linked-directory"
 chmod 751 "$tree/nested/main.zov"
+ln "$tree/nested/main.zov" "$tmpdir/original-inode.zov"
 
 cp "$tree/nested/main.zov" "$tmpdir/original.zov"
 if "$formatter" --check "$tree/nested/main.zov"; then
@@ -80,6 +81,20 @@ fn main() void = {
 };
 EOF
 cmp "$tmpdir/expected.zov" "$tree/nested/main.zov"
+# An in-place overwrite would also change this hard link.
+cmp "$tmpdir/original.zov" "$tmpdir/original-inode.zov"
+test -z "$(find "$tree" -name '*.zovfmt.*' -print)"
+
+# A valid destination basename can already use the full component length.
+name_limit=$(getconf NAME_MAX "$tmpdir")
+long_name=$(awk -v len="$name_limit" 'BEGIN {
+    for (i = 0; i < len - 4; i++) printf "a"
+    print ".zov"
+}')
+cp "$tmpdir/original.zov" "$tmpdir/$long_name"
+(cd "$tmpdir" && "$formatter" "$long_name")
+cmp "$tmpdir/expected.zov" "$tmpdir/$long_name"
+test -z "$(find "$tmpdir" -name '*.zovfmt.*' -print)"
 test "$(cat "$tree/notes.txt")" = "leave this file alone"
 test "$(cat "$tmpdir/outside/linked.zov")" = 'fn external()void={}'
 
@@ -94,6 +109,16 @@ test "$mode" = 751
 printf 'fn stdin()void={};\n' | "$formatter" --stdin-filepath example.zov > "$tmpdir/stdin.out"
 printf 'fn stdin() void = {};\n' > "$tmpdir/stdin.expected"
 cmp "$tmpdir/stdin.expected" "$tmpdir/stdin.out"
+
+printf '%s\n' 'fn assertion()void={assert(  (1+2) == 3 /* retain spacing */ );};' |
+    "$formatter" > "$tmpdir/assertion.out"
+cat > "$tmpdir/assertion.expected" <<'EOF'
+fn assertion() void = {
+    assert(  (1+2) == 3 /* retain spacing */ );
+};
+EOF
+cmp "$tmpdir/assertion.expected" "$tmpdir/assertion.out"
+"$formatter" --check < "$tmpdir/assertion.out"
 
 printf 'fn broken()void={\n' > "$tmpdir/broken.zov"
 if "$formatter" --check "$tmpdir/broken.zov"; then

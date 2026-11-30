@@ -1349,7 +1349,11 @@ fn is_symlink(path: str) bool = {
 };
 
 fn write_atomic(path: str, contents: str, mode: u32) bool = {
-    let pattern: String = path + ".zovfmt.XXXXXX";
+    let mut directory_end: usize = 0usize;
+    for (let i in 0..path.len) {
+        if (path.data[i] == 47u8) { directory_end = i + 1usize; };
+    };
+    let pattern: String = path[0..directory_end] + ".zovfmt.XXXXXX";
     let template: String = pattern + "\0";
     let descriptor: i32 = stdlib::mkstemp(template.view().data as *void);
     if (descriptor < 0) {
