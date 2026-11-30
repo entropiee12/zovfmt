@@ -1,4 +1,4 @@
-"""Compare the Zov frontend's generated C before and after formatting numbered fixtures."""
+"""Compare the Zov frontend's generated C before and after formatting compiler and formatter fixtures."""
 from pathlib import Path
 import hashlib
 import re
@@ -15,9 +15,15 @@ count = 0
 with tempfile.TemporaryDirectory() as directory:
     root = Path(directory) / "tests"
     shutil.copytree(tests, root)
-    for file in sorted(root.glob("[0-9]*.zov")):
+    compiler_fixtures = sorted(root.glob("[0-9]*.zov"))
+    if not compiler_fixtures:
+        sys.exit("no numbered compiler fixtures found")
+    focused_root = root / "formatter"
+    shutil.copytree(fmt.parent / "tests" / "differential", focused_root)
+    focused_fixtures = sorted(focused_root.glob("*.zov"))
+    for file in compiler_fixtures + focused_fixtures:
         original = file.read_bytes()
-        digest.update(file.name.encode() + b"\0" + hashlib.sha256(original).digest())
+        digest.update(file.relative_to(root).as_posix().encode() + b"\0" + hashlib.sha256(original).digest())
         flags = ["--test"] if file.stem == "11_test_blocks" else []
         if file.name.startswith("16_freestanding"):
             flags = ["--freestanding"]
@@ -27,12 +33,10 @@ with tempfile.TemporaryDirectory() as directory:
                 subprocess.run([fmt, file], check=True)
                 subprocess.run([fmt, "--check", file], check=True)
             result = subprocess.run([compiler, *flags, "--emit-c", file], stdout=subprocess.PIPE, check=True)
-            # Bounds-check call sites carry source coordinates that layout changes.
+            # Runtime diagnostics carry source coordinates that layout changes.
             source = re.escape(str(file).encode())
             outputs.append(re.sub(rb'(, "' + source + rb'", )\d+u?, \d+u?\)', rb'\g<1>LINE, COLUMN)', result.stdout))
         if outputs[0] != outputs[1]:
             sys.exit(f"generated C differs for {file.name}")
         count += 1
-if not count:
-    sys.exit("no numbered compiler fixtures found")
 print(f"{count} fixtures passed, input snapshot {digest.hexdigest()}")
