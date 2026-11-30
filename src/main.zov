@@ -12,6 +12,7 @@ use <include/zovfmt_dirent.h> as zdir;
 
 type Token = struct {
     kind: u8,
+    integer: bool,
     start: usize,
     end: usize,
     line: usize,
@@ -26,6 +27,8 @@ type SourceLine = struct {
 type Parser = struct {
     index: usize,
     failed: bool,
+    // The current expression can name a struct initializer, including through grouping.
+    named_base: bool,
     layout: *u8,
     path: str,
 };
@@ -115,6 +118,7 @@ fn lex(source: str, tokens: &mut vec::Vec[Token], path: str) bool = {
         let start_line = line;
         let start_column = start - line_start + 1usize;
         let mut kind: u8 = 4u8;
+        let mut integer = false;
         if (c == 47u8 && i + 1usize < source.len && source.data[i + 1usize] == 47u8) {
             kind = 5u8;
             i += 2usize;
@@ -188,6 +192,7 @@ fn lex(source: str, tokens: &mut vec::Vec[Token], path: str) bool = {
             while (i < source.len && is_ident(source.data[i])) { i += 1usize; };
         } else if (c >= 48u8 && c <= 57u8) {
             kind = 2u8;
+            integer = true;
             let mut hexadecimal: bool = false;
             if (c == 48u8 && i + 1usize < source.len) {
                 if (source.data[i + 1usize] == 120u8 || source.data[i + 1usize] == 88u8) {
@@ -203,11 +208,13 @@ fn lex(source: str, tokens: &mut vec::Vec[Token], path: str) bool = {
             if (!hexadecimal && i < source.len && source.data[i] == 46u8) {
                 if (i + 1usize < source.len && source.data[i + 1usize] != 46u8 &&
                     is_digit(source.data[i + 1usize])) {
+                    integer = false;
                     i += 1usize;
                     while (i < source.len && (is_digit(source.data[i]) || source.data[i] == 95u8)) { i += 1usize; };
                 };
             };
             if (!hexadecimal && exponent_starts(source, i)) {
+                integer = false;
                 i += 1usize;
                 if (source.data[i] == 43u8 || source.data[i] == 45u8) { i += 1usize; };
                 while (i < source.len && (is_digit(source.data[i]) || source.data[i] == 95u8)) { i += 1usize; };
@@ -246,7 +253,7 @@ fn lex(source: str, tokens: &mut vec::Vec[Token], path: str) bool = {
                 return false;
             };
         };
-        tokens.push(Token{ kind = kind, start = start, end = i, line = start_line, column = start_column });
+        tokens.push(Token{ kind = kind, integer = integer, start = start, end = i, line = start_line, column = start_column });
     };
     return true;
 };
@@ -268,7 +275,7 @@ fn parser_peek(source: str, tokens: &vec::Vec[Token], parser: &mut Parser) Token
         if (source.data[i] == 10u8) { line += 1usize; column = 1usize; }
         else { column += 1usize; };
     };
-    return Token{ kind = 0u8, start = source.len, end = source.len, line = line, column = column };
+    return Token{ kind = 0u8, integer = false, start = source.len, end = source.len, line = line, column = column };
 };
 
 fn parser_at(source: str, tokens: &vec::Vec[Token], parser: &mut Parser, text: str) bool = {
@@ -476,8 +483,11 @@ fn parser_parse_match(source: str, tokens: &vec::Vec[Token], parser: &mut Parser
 
 fn parser_parse_primary(source: str, tokens: &vec::Vec[Token], parser: &mut Parser) bool = {
     if (parser.failed) { return false; };
+    parser.named_base = false;
     if (parser_at(source, tokens, parser, "match")) {
-        return parser_parse_match(source, tokens, parser);
+        let ok = parser_parse_match(source, tokens, parser);
+        parser.named_base = false;
+        return ok;
     };
     let token = parser_peek(source, tokens, parser);
     if (token.kind == 2u8 || parser_at(source, tokens, parser, "true") ||
@@ -486,6 +496,7 @@ fn parser_parse_primary(source: str, tokens: &vec::Vec[Token], parser: &mut Pars
         return true;
     };
     if (parser_ident(source, tokens, parser)) {
+        parser.named_base = true;
         parser.index += 1usize;
         return true;
     };
@@ -501,6 +512,7 @@ fn parser_parse_primary(source: str, tokens: &vec::Vec[Token], parser: &mut Pars
                 if (!parser_parse_expression(source, tokens, parser)) { return false; };
             };
         };
+        parser.named_base = false;
         return parser_expect(source, tokens, parser, "]");
     };
     parser_error(source, tokens, parser, "expected expression");
@@ -545,10 +557,16 @@ fn parser_parse_postfix(source: str, tokens: &vec::Vec[Token], parser: &mut Pars
                 };
             };
             if (!parser_expect(source, tokens, parser, ")")) { return false; };
+            parser.named_base = false;
             continue;
         };
-        if (parser_take(source, tokens, parser, "\{")) {
-            parser.layout[parser.index - 1usize] = 1u8;
+        if (parser_at(source, tokens, parser, "\{")) {
+            if (!parser.named_base) {
+                parser_error(source, tokens, parser, "expected a type name before struct initializer");
+                return false;
+            };
+            parser.layout[parser.index] = 1u8;
+            parser.index += 1usize;
             if (!parser_at(source, tokens, parser, "}")) {
                 while (!parser.failed) {
                     if (parser_take(source, tokens, parser, "..")) {
@@ -563,6 +581,7 @@ fn parser_parse_postfix(source: str, tokens: &vec::Vec[Token], parser: &mut Pars
                 };
             };
             if (!parser_expect(source, tokens, parser, "}")) { return false; };
+            parser.named_base = false;
             continue;
         };
         // Generic calls and struct literals use explicit bracketed type arguments.
@@ -587,21 +606,26 @@ fn parser_parse_postfix(source: str, tokens: &vec::Vec[Token], parser: &mut Pars
                     !parser_parse_expression(source, tokens, parser)) { return false; };
             };
             if (!parser_expect(source, tokens, parser, "]")) { return false; };
+            parser.named_base = false;
             continue;
         };
         if (parser_take(source, tokens, parser, ".")) {
             if (!parser_expect_ident(source, tokens, parser)) { return false; };
+            parser.named_base = false;
             continue;
         };
         if (parser_take(source, tokens, parser, "::")) {
             if (!parser_expect_ident(source, tokens, parser)) { return false; };
+            parser.named_base = false;
             continue;
         };
         if (parser_take(source, tokens, parser, "as")) {
             if (!parser_parse_type(source, tokens, parser)) { return false; };
+            parser.named_base = false;
             continue;
         };
         if (parser_take(source, tokens, parser, "?") || parser_take(source, tokens, parser, "!")) {
+            parser.named_base = false;
             continue;
         };
         return true;
@@ -615,7 +639,9 @@ fn parser_parse_unary(source: str, tokens: &vec::Vec[Token], parser: &mut Parser
         parser_take(source, tokens, parser, "~")) {
         parser.layout[parser.index - 1usize] = 3u8;
         parser_take(source, tokens, parser, "mut");
-        return parser_parse_unary(source, tokens, parser);
+        let ok = parser_parse_unary(source, tokens, parser);
+        parser.named_base = false;
+        return ok;
     };
     return parser_parse_postfix(source, tokens, parser);
 };
@@ -630,6 +656,7 @@ fn parser_parse_binary(source: str, tokens: &vec::Vec[Token], parser: &mut Parse
         parser.layout[parser.index] = 2u8;
         parser.index += 1usize;
         if (!parser_parse_binary(source, tokens, parser, precedence + 1usize)) { return false; };
+        parser.named_base = false;
     };
     return true;
 };
@@ -644,9 +671,12 @@ fn parser_parse_expression(source: str, tokens: &vec::Vec[Token], parser: &mut P
             if (!parser_at(source, tokens, parser, ",") && !parser_at(source, tokens, parser, "}")) {
                 if (!parser_parse_expression(source, tokens, parser)) { return false; };
             };
+            parser.named_base = false;
             return true;
         };
-        return parser_parse_expression(source, tokens, parser);
+        let ok = parser_parse_expression(source, tokens, parser);
+        parser.named_base = false;
+        return ok;
     };
     if (parser_take(source, tokens, parser, "=") || parser_take(source, tokens, parser, "+=") ||
         parser_take(source, tokens, parser, "-=") || parser_take(source, tokens, parser, "*=") ||
@@ -658,7 +688,9 @@ fn parser_parse_expression(source: str, tokens: &vec::Vec[Token], parser: &mut P
         parser_take(source, tokens, parser, "=/") || parser_take(source, tokens, parser, "=%") ||
         parser_take(source, tokens, parser, "=&") || parser_take(source, tokens, parser, "=|") ||
         parser_take(source, tokens, parser, "=^")) {
-        return parser_parse_expression(source, tokens, parser);
+        let ok = parser_parse_expression(source, tokens, parser);
+        parser.named_base = false;
+        return ok;
     };
     return true;
 };
@@ -829,11 +861,7 @@ fn parser_parse_type_decl(source: str, tokens: &vec::Vec[Token], parser: &mut Pa
             if (parser_take(source, tokens, parser, "=")) {
                 parser_take(source, tokens, parser, "-");
                 let number = parser_peek(source, tokens, parser);
-                if (number.kind != 2u8) {
-                    parser_error(source, tokens, parser, "expected integer enum value");
-                    return false;
-                };
-                if (!is_digit(source[number.start])) {
+                if (!number.integer) {
                     parser_error(source, tokens, parser, "expected integer enum value");
                     return false;
                 };
@@ -891,7 +919,7 @@ fn parser_parse_function(source: str, tokens: &vec::Vec[Token], parser: &mut Par
 };
 
 fn parser_parse_program(source: str, tokens: &vec::Vec[Token], path: str, layout: *u8) bool = {
-    let mut parser = Parser{ layout = layout, index = 0usize, failed = false, path = path };
+    let mut parser = Parser{ layout = layout, index = 0usize, failed = false, named_base = false, path = path };
     while (!parser.failed && parser.index < tokens.length) {
         parser_skip_comments(source, tokens, &mut parser);
         if (parser.index == tokens.length) { break; };
@@ -1028,7 +1056,7 @@ fn format_source(source: str, path: str) (String | i32) = {
     while (i < tokens.length) {
         let token = tokens.get(i);
         let next_exists: bool = i + 1usize < tokens.length;
-        let mut next: Token = Token{ kind = 0u8, start = 0usize, end = 0usize, line = 0usize, column = 0usize };
+        let mut next: Token = Token{ kind = 0u8, integer = false, start = 0usize, end = 0usize, line = 0usize, column = 0usize };
         if (next_exists) { next = tokens.get(i + 1usize); };
         if (c_header) {
             append_bytes(&mut out, source[header_offset..token.start]);
@@ -1124,7 +1152,11 @@ fn format_source(source: str, path: str) (String | i32) = {
             if (i > 0usize) {
                 let prev = tokens.get(i - 1usize);
                 // Zov embeds the assertion expression verbatim in panic diagnostics.
-                if (token_is(source, prev, "assert")) {
+                let mut callee = i - 1usize;
+                while (callee > 0usize && tokens.get(callee).kind == 5u8) {
+                    callee -= 1usize;
+                };
+                if (token_is(source, tokens.get(callee), "assert")) {
                     let mut end = i + 1usize;
                     let mut depth: usize = 1usize;
                     while (end < tokens.length) {
@@ -1135,7 +1167,8 @@ fn format_source(source: str, path: str) (String | i32) = {
                         end += 1usize;
                     };
                     if (end < tokens.length) {
-                        append_bytes(&mut out, source[token.start..tokens.get(end).end]);
+                        put_token(&mut out, source, token, indent, &mut continuation);
+                        append_bytes(&mut out, source[token.end..tokens.get(end).end]);
                         i = end + 1usize;
                         continue;
                     };

@@ -129,9 +129,26 @@ else
     test "$status" -eq 2
 fi
 
-for input in "$script_dir"/tests/golden/*.in; do
+for invalid in \
+    'type Choice = enum { First = 1.5 };' \
+    'type Choice = enum { First = 1e2 };' \
+    'fn bad() void = { let item = 1{field = 2}; };' \
+    'fn bad() void = { let item = (1 + name){field = 2}; };'
+do
+    printf '%s\n' "$invalid" > "$tmpdir/invalid.zov"
+    cp "$tmpdir/invalid.zov" "$tmpdir/invalid.original"
+    if "$formatter" "$tmpdir/invalid.zov"; then
+        echo "malformed source was accepted: $invalid" >&2
+        exit 1
+    else
+        test "$?" -eq 2
+    fi
+    cmp "$tmpdir/invalid.original" "$tmpdir/invalid.zov"
+done
+
+for input in "$script_dir"/tests/golden/*.in "$script_dir"/tests/differential/*.zov; do
     "$formatter" < "$input" > "$tmpdir/golden.out"
-    cmp "${input%.in}.out" "$tmpdir/golden.out"
+    cmp "${input%.*}.out" "$tmpdir/golden.out"
     "$formatter" --check < "$tmpdir/golden.out"
 done
 

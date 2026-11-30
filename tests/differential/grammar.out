@@ -1,0 +1,24 @@
+type Point = struct {
+    x: i32,
+    y: i32
+};
+
+type Choice = enum {
+    First = - 2,
+    Second,
+    Third = 0x8
+};
+
+fn main() i32 = {
+    let point = (Point){
+        .x = 3,
+        ..
+    };
+    let values: [2]i32 = [1, 2];
+    let first = values[..1];
+    let escaped = "quote: \"; slash: \\; tab: \t";
+    assert /* diagnostic */ ( (first[0]+point.x) == 4 /* expression */ );
+    assert // keep this comment
+    ( escaped.len>0usize );
+    return 0;
+};
