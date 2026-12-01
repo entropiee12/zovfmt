@@ -40,7 +40,9 @@ The formatter targets 100 columns and preserves token spelling, comments, C head
 | Check | Command |
 | --- | --- |
 | Smoke tests | `make test` |
-| Compiler differential and idempotence | `python3 tests/corpus.py /path/to/zov-checkout/zov` |
+| Compiler differential and idempotence | `python3 tests/corpus.py ../zov/zov` |
+
+For the corpus check, clone this repository beside the Zov compiler repository.
 
 CI uses a pinned compiler on macOS and Ubuntu. See the [grammar coverage audit](docs/grammar-coverage.md).
 
