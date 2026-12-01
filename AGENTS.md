@@ -14,4 +14,4 @@
 
 - Read `SPEC.md` before editing lexer, parser, layout, or CLI behavior. Preserve tokens, comments, literal spelling, and assertion source text. Formatting must be idempotent.
 - Keep check and diff read-only. Preserve permissions and the atomic replacement contract for in-place writes.
-- Build with the supported Zov compiler and run `make test`. For syntax or formatting changes, run `python3 tests/corpus.py /path/to/zov-checkout/zov` against the pinned compiler revision.
+- Build with the supported Zov compiler and run `make test`. For syntax or formatting changes, run `python3 tests/corpus.py ../zov/zov` against the pinned compiler revision. Clone this repository beside the Zov compiler repository for that command.
