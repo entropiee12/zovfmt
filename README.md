@@ -49,3 +49,7 @@ CI uses a pinned compiler on macOS and Ubuntu. See the [grammar coverage audit](
 AI assisted with the initial design and implementation under maintainer direction.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution and pull request standards.
+
+## License
+
+The formatter is licensed under [GPL-3.0-only](LICENSE). See [LICENSING.md](LICENSING.md) for component scope and third-party notices.
