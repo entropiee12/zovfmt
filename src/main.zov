@@ -926,7 +926,20 @@ fn parser_parse_program(source: str, tokens: &vec::Vec[Token], path: str, layout
         if (parser_take(source, tokens, &mut parser, "export")) {
         };
         if (parser_take(source, tokens, &mut parser, "use")) {
+            let import_start = parser.index;
             if (!parser_parse_import(source, tokens, &mut parser)) { break; };
+            if (parser.index + 1usize < tokens.length &&
+                token_is(source, tokens.get(parser.index), "use")) {
+                let current_import = tokens.get(import_start);
+                let next_import = tokens.get(parser.index + 1usize);
+                let mut current_is_c = token_is(source, current_import, "<");
+                if (source[current_import.start] == 34u8) { current_is_c = true; };
+                let mut next_is_c = token_is(source, next_import, "<");
+                if (source[next_import.start] == 34u8) { next_is_c = true; };
+                if (current_is_c == next_is_c) {
+                    parser.layout[parser.index - 1usize] = 6u8;
+                };
+            };
         } else if (parser_at(source, tokens, &mut parser, "type")) {
             if (!parser_parse_type_decl(source, tokens, &mut parser)) { break; };
         } else if (parser_at(source, tokens, &mut parser, "fn")) {
@@ -1173,7 +1186,8 @@ fn format_source(source: str, path: str) (String | i32) = {
                         continue;
                     };
                 };
-                if ((layout[i] == 5u8 || control_word(source, prev) || token_is(source, prev, "fn")) &&
+                if ((layout[i] == 5u8 || control_word(source, prev) || token_is(source, prev, "fn") ||
+                     token_is(source, prev, "return")) &&
                     out.length > 0usize && out.data![out.length - 1usize] != 32u8 &&
                     out.data![out.length - 1usize] != 10u8) { out.push(32u8); };
             };
@@ -1202,6 +1216,7 @@ fn format_source(source: str, path: str) (String | i32) = {
         if (token_is(source, token, ";")) {
             put_token(&mut out, source, token, indent, &mut continuation);
             if (next_exists && next.kind == 5u8 && next.line == token.line) { out.push(32u8); }
+            else if (layout[i] == 6u8) { ensure_newline(&mut out, false); }
             else if (braces > 0usize && parens == 0usize && brackets == 0usize) { ensure_newline(&mut out, false); }
             else if (braces == 0usize) { ensure_newline(&mut out, true); }
             else { out.push(32u8); };
