@@ -2,9 +2,32 @@
 
 Early-stage source formatter, written in [Zov](https://github.com/entropiee12/zov) with C interoperability for system calls. See the [specification](SPEC.md).
 
+## Install
+
+Download the archive for your system from [Releases](https://github.com/entropiee12/zovfmt/releases)
+and verify it against `SHA256SUMS`. Extract it and put the archive's `bin`
+directory on your `PATH`. The binary is standalone.
+
+| System | Archive suffix |
+| --- | --- |
+| Windows x86_64 | `windows-x86_64.tar.gz` |
+| macOS Intel / Apple silicon | `macos-x86_64.tar.gz` / `macos-aarch64.tar.gz` |
+| Linux x86_64 / ARM64 | `linux-x86_64.tar.gz` / `linux-aarch64.tar.gz` |
+
+To build and install from a local checkout with Zov 0.10.0 or newer:
+
+```sh
+git clone https://github.com/entropiee12/zovfmt.git
+zov pkg install ./zovfmt --prefix "$HOME/.local"
+```
+
+Add the prefix's `bin` directory to your `PATH`. On Windows, run the
+source installation from MSYS2 MinGW64 with GCC, `make`, and coreutils
+available. The installed `zovfmt.exe` also runs from PowerShell.
+
 ## Build
 
-Install the Zov compiler and run:
+With Zov 0.10.0 or newer installed, run:
 
 ```sh
 make
@@ -30,7 +53,7 @@ cat file.zov | ./zovfmt --stdin-filepath file.zov
 
 | Input or mode | Behavior |
 | --- | --- |
-| Explicit file | Format in place using atomic replacement and preserve permissions. |
+| Explicit file | Format in place using atomic replacement. Preserve POSIX permissions and reject writes to Windows read-only files. |
 | Directory | Recurse into directories and select `.zov` files. Skip symlinks. |
 | No path or `.` | Format the configured root. With no path, piped or redirected input is formatted to stdout. |
 | `--check` / `--diff` | Read-only. Diff goes to stdout, and diagnostics go to stderr. |
@@ -51,7 +74,7 @@ line_width = 100
 
 | Key | Default | Accepted values |
 | --- | --- | --- |
-| `root` | `"."` | A relative path from the config file, without `..` components. |
+| `root` | `"."` | A relative path from the config file, with forward slashes and without `..` components. |
 | `indent_width` | `4` | 1–16 spaces per indentation level. |
 | `line_width` | `100` | A target of 20–240 columns. Some lines can exceed it. |
 
@@ -73,7 +96,15 @@ keys, and invalid values produce an error before formatting starts.
 
 For the corpus check, clone this repository beside the Zov compiler repository.
 
-CI uses a pinned compiler on macOS and Ubuntu. See the [grammar coverage audit](docs/grammar-coverage.md).
+Pull requests run the five-platform matrix using a pinned compiler.
+Each job tests package installation, formatting compatibility, and the
+unpacked release binary. The `Formatter CI` check passes after all five
+jobs succeed. Windows platform tests require Python 3.11 or newer.
+See the [grammar coverage audit](docs/grammar-coverage.md).
+
+Version tags matching `zov.toml` trigger the same matrix and publish the
+five tested archives, matching source, and SHA-256 checksums. Keep the CLI
+version and package version in sync before tagging.
 
 ## AI usage
 

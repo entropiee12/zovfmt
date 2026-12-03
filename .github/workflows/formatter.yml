@@ -1,21 +1,23 @@
 name: Formatter compatibility
-on: [push, pull_request]
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
 permissions:
   contents: read
+
 jobs:
-  compatibility:
-    strategy:
-      matrix:
-        os: [macos-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
+  builds:
+    uses: ./.github/workflows/build.yml
+  required:
+    name: Formatter CI
+    needs: builds
+    if: always()
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with:
-          repository: entropiee12/zov
-          ref: a9965c5beb405bd4e371639c642a05964ca2fd71
-          path: compiler
-      - run: make -C compiler USE_LIBTCC=0 zov
-      - run: make ZOV="$PWD/compiler/zov"
-      - run: sh tests/smoke.sh
-      - run: python3 tests/corpus.py compiler/zov
+      - name: Require every platform
+        env:
+          MATRIX_RESULT: ${{ needs.builds.result }}
+        run: test "$MATRIX_RESULT" = success
