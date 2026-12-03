@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+target=$1
+compiler=$2
+python=$3
+suffix=
+if [[ "$target" == windows-* ]]; then
+    suffix=.exe
+fi
+
+"$python" - "$target" <<'PYCODE'
+import platform
+import sys
+
+os_name = {"Darwin": "macos", "Linux": "linux", "Windows": "windows"}[platform.system()]
+cpu = platform.machine().lower()
+arch = {"amd64": "x86_64", "arm64": "aarch64"}.get(cpu, cpu)
+actual = f"{os_name}-{arch}"
+if actual != sys.argv[1]:
+    sys.exit(f"Expected {sys.argv[1]}, got {actual}")
+PYCODE
+
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+prefix="$scratch/install prefix"
+"$compiler" pkg install . --prefix "$prefix"
+formatter="$prefix/bin/zovfmt$suffix"
+"$python" tests/platform_smoke.py "$formatter"
+
+if [[ "$target" != windows-* ]]; then
+    # Keep POSIX mode and write-failure checks in the Unix matrix.
+    ZOVFMT="$formatter" sh tests/smoke.sh
+fi
+
+"$python" tests/corpus.py "$compiler" "$formatter"
+
+mkdir -p dist "$scratch/stage/bin" "$scratch/stage/share/licenses/zovfmt" "$scratch/unpacked"
+cp "$formatter" "$scratch/stage/bin/zovfmt$suffix"
+cp LICENSE "$scratch/stage/share/licenses/zovfmt/LICENSE"
+tar -czf "dist/zovfmt-${target}.tar.gz" -C "$scratch/stage" bin share
+tar -xzf "dist/zovfmt-${target}.tar.gz" -C "$scratch/unpacked"
+test -f "$scratch/unpacked/share/licenses/zovfmt/LICENSE"
+"$python" tests/platform_smoke.py "$scratch/unpacked/bin/zovfmt$suffix"

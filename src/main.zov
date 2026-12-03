@@ -6,9 +6,7 @@ use std::vec as vec;
 use std::str as text;
 use std::strsplit as split;
 
-use <unistd.h> as u;
 use <stdio.h> as c;
-use <stdlib.h> as stdlib;
 use <dirent.h> as d;
 use <include/zovfmt_dirent.h> as zdir;
 
@@ -676,11 +674,11 @@ fn parser_parse_binary(source: str, tokens: &vec::Vec[Token], parser: &mut Parse
 fn parser_parse_expression(source: str, tokens: &vec::Vec[Token], parser: &mut Parser) bool = {
     if (!parser_parse_binary(source, tokens, parser, 1usize)) { return false; };
     if (parser_take(source, tokens, parser, "orelse")) {
-        if (parser_at(source, tokens, parser, "return") ||
-            parser_at(source, tokens, parser, "break") ||
-            parser_at(source, tokens, parser, "continue")) {
-            parser.index += 1usize;
-            if (!parser_at(source, tokens, parser, ",") && !parser_at(source, tokens, parser, "}")) {
+        let returns = parser_take(source, tokens, parser, "return");
+        if (returns || parser_take(source, tokens, parser, "break") ||
+            parser_take(source, tokens, parser, "continue")) {
+            if (returns && !parser_at(source, tokens, parser, ",") &&
+                !parser_at(source, tokens, parser, "}")) {
                 if (!parser_parse_expression(source, tokens, parser)) { return false; };
             };
             parser.named_base = false;
@@ -1413,30 +1411,32 @@ fn emit_diff(path: str, before: str, after: str) void = {
 };
 
 fn is_symlink(path: str) bool = {
-    let path_buffer: *u8 = mem::alloc[u8](path.len + 1usize);
-    for (let i in 0..path.len) { path_buffer[i] = path.data[i]; };
-    path_buffer[path.len] = 0u8;
-    let target: [1]u8;
-    let result = u::readlink(path_buffer as *void, (&target[0usize]) as *void, 1usize);
-    mem::freeptr[u8](path_buffer);
-    return result >= 0i64;
+    let mut end = path.len;
+    while (end > 1usize) {
+        let last = path.data[end - 1usize];
+        if (zdir::zovfmt_path_separator(last as i32) == 0) { break; };
+        end -= 1usize;
+    };
+    let c_path: String = path[0..end] + "\0";
+    defer c_path.free();
+    return zdir::zovfmt_is_link(c_path.view().data as *void) != 0;
 };
 
 fn write_atomic(path: str, contents: str, mode: u32) bool = {
     let mut directory_end: usize = 0usize;
     for (let i in 0..path.len) {
-        if (path.data[i] == 47u8) { directory_end = i + 1usize; };
+        if (zdir::zovfmt_path_separator(path.data[i] as i32) != 0) { directory_end = i + 1usize; };
     };
     let pattern: String = path[0..directory_end] + ".zovfmt.XXXXXX";
     let template: String = pattern + "\0";
-    let descriptor: i32 = stdlib::mkstemp(template.view().data as *void);
+    let descriptor: i32 = zdir::zovfmt_mkstemp(template.view().data as *void);
     if (descriptor < 0) {
         pattern.free(); template.free(); return false;
     };
-    let raw: nullable *c::FILE = c::fdopen(descriptor, "wb");
+    let raw: nullable *c::FILE = zdir::zovfmt_fdopen(descriptor);
     if (raw == null) {
-        u::close(descriptor);
-        u::unlink(template.view().data as *void);
+        zdir::zovfmt_close(descriptor);
+        zdir::zovfmt_unlink(template.view().data as *void);
         pattern.free(); template.free(); return false;
     };
     let stream: *c::FILE = raw!;
@@ -1446,9 +1446,12 @@ fn write_atomic(path: str, contents: str, mode: u32) bool = {
     let closed: bool = c::fclose(stream) == 0;
     let mut renamed: bool = false;
     if (wrote == contents.len && flushed && permissions_set && closed) {
-        renamed = fs::rename(template.view()[0..pattern.len()], path);
+        let destination: String = path + "\0";
+        renamed = zdir::zovfmt_replace(template.view().data as *void,
+                                        destination.view().data as *void) == 0;
+        destination.free();
     };
-    if (!renamed) { u::unlink(template.view().data as *void); };
+    if (!renamed) { zdir::zovfmt_unlink(template.view().data as *void); };
     pattern.free(); template.free();
     return renamed;
 };
@@ -1493,7 +1496,8 @@ fn process_file(path: str, check: bool, diff: bool, style: Style) i32 = {
 
 fn path_join(directory: str, name: str) String = {
     if (directory.len == 0usize) { return "" + name; };
-    if (directory.data[directory.len - 1usize] == 47u8) { return directory + name; };
+    let last = directory.data[directory.len - 1usize];
+    if (zdir::zovfmt_path_separator(last as i32) != 0) { return directory + name; };
     return directory + "/" + name;
 };
 
@@ -1556,9 +1560,9 @@ fn read_stdin() (String | i32) = {
     let mut bytes = vec::new[u8]();
     let chunk: [8192]u8;
     while (true) {
-        let n = u::read(0, (&chunk[0usize]) as *void, 8192usize);
-        if (n < 0i64) { bytes.free(); return 2; };
-        if (n == 0i64) { break; };
+        let n = zdir::zovfmt_read_stdin((&chunk[0usize]) as *void, 8192u32);
+        if (n < 0) { bytes.free(); return 2; };
+        if (n == 0) { break; };
         for (let i in 0..(n as usize)) { bytes.push(chunk[i]); };
     };
     let p: *u8 = bytes.data!;
@@ -1584,7 +1588,13 @@ fn config_number(value: str, max: usize) usize = {
 };
 
 fn valid_config_root(root: str) bool = {
-    if (root.len == 0usize || root.data[0usize] == 47u8) { return false; };
+    if (root.len == 0usize) { return false; };
+    // Project config uses portable relative paths on every platform.
+    if (root.data[0usize] == 47u8) { return false; };
+    for (let i in 0..root.len) {
+        let ch = root.data[i];
+        if (ch == 58u8 || ch == 92u8) { return false; };
+    };
     let parts = split::splitbyte(root, 47u8);
     defer parts.free();
     for (let i in 0..parts.length) {
@@ -1669,6 +1679,7 @@ fn load_config(path: str, style: &mut Style, root: &mut String) bool = {
 };
 
 export fn main() i32 = {
+    zdir::zovfmt_binary_stdio();
     let argc = env::argscount();
     let mut check: bool = false;
     let mut diff: bool = false;
@@ -1691,7 +1702,7 @@ export fn main() i32 = {
             io::println("Format explicit paths or the root in zovfmt.toml. Piped input goes to stdout.");
             return 0;
         } else if (arg == "--version") {
-            io::println("zovfmt 0.1.0-dev");
+            io::println("zovfmt 0.1.0");
             return 0;
         } else if (arg == "--check") {
             check = true;
@@ -1759,7 +1770,7 @@ export fn main() i32 = {
     };
     let mut prefix_end = 0usize;
     for (let index in 0..config_path.len) {
-        if (config_path.data[index] == 47u8) { prefix_end = index + 1usize; };
+        if (zdir::zovfmt_path_separator(config_path.data[index] as i32) != 0) { prefix_end = index + 1usize; };
     };
     let mut root_path: str = ".";
     if (root.len() != 0usize) { root_path = root.view(); };
@@ -1770,7 +1781,7 @@ export fn main() i32 = {
     for (let index in 0..paths.length) {
         let path = paths.get(index);
         let mut rc: i32 = 0;
-        if (path == "." || path == "./") {
+        if (path == "." || path == "./" || path == ".\\") {
             rc = process_path(scope.view(), check, diff, style);
         } else {
             rc = process_path(path, check, diff, style);
