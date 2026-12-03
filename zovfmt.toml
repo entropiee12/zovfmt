@@ -1,0 +1,4 @@
+# Format the formatter's source and leave the test fixtures intact.
+root = "src"
+indent_width = 4
+line_width = 100

@@ -26,4 +26,11 @@ static inline int zovfmt_fchmod(int fd, unsigned int mode)
     return fchmod(fd, (mode_t)mode);
 }
 
+/* Pipes and redirected files retain the stdin formatter interface. */
+static inline int zovfmt_stdin_is_stream(void)
+{
+    struct stat info;
+    return fstat(0, &info) == 0 && !S_ISCHR(info.st_mode);
+}
+
 #endif

@@ -3,12 +3,19 @@ use std::fs as fs;
 use std::io as io;
 use std::mem as mem;
 use std::vec as vec;
+use std::str as text;
+use std::strsplit as split;
 
 use <unistd.h> as u;
 use <stdio.h> as c;
 use <stdlib.h> as stdlib;
 use <dirent.h> as d;
 use <include/zovfmt_dirent.h> as zdir;
+
+type Style = struct {
+    indent_width: usize,
+    line_width: usize,
+};
 
 type Token = struct {
     kind: u8,
@@ -258,12 +265,17 @@ fn lex(source: str, tokens: &mut vec::Vec[Token], path: str) bool = {
     return true;
 };
 
-fn parser_skip_comments(_source: str, tokens: &vec::Vec[Token], parser: &mut Parser) void = {
-    while (parser.index < tokens.length) {
-        let token = tokens.get(parser.index);
-        if (token.kind == 5u8) { parser.index += 1usize; }
-        else { break; };
+fn skip_comment_tokens(tokens: &vec::Vec[Token], start: usize) usize = {
+    let mut index = start;
+    while (index < tokens.length) {
+        if (tokens.get(index).kind != 5u8) { break; };
+        index += 1usize;
     };
+    return index;
+};
+
+fn parser_skip_comments(_source: str, tokens: &vec::Vec[Token], parser: &mut Parser) void = {
+    parser.index = skip_comment_tokens(tokens, parser.index);
 };
 
 fn parser_peek(source: str, tokens: &vec::Vec[Token], parser: &mut Parser) Token = {
@@ -790,6 +802,8 @@ fn parser_parse_generics(source: str, tokens: &vec::Vec[Token], parser: &mut Par
 fn parser_parse_import(source: str, tokens: &vec::Vec[Token], parser: &mut Parser) bool = {
     let mut c_header = false;
     if (parser_take(source, tokens, parser, "<")) {
+        // Keep the entire angle-header spelling verbatim during layout.
+        parser.layout[parser.index - 1usize] = 7u8;
         c_header = true;
         let mut closed = false;
         while (!parser.failed && parser_peek(source, tokens, parser).kind != 0u8) {
@@ -918,6 +932,25 @@ fn parser_parse_function(source: str, tokens: &vec::Vec[Token], parser: &mut Par
     return true;
 };
 
+fn is_header_import(source: str, target: Token) bool = {
+    let first = source.data[target.start];
+    return token_is(source, target, "<") || first == 34u8;
+};
+
+fn adjacent_import_target(source: str, tokens: &vec::Vec[Token], start: usize) usize = {
+    // Comments between declarations form a boundary. Comments inside an import
+    // do not affect its kind.
+    let mut index = start;
+    if (index >= tokens.length) { return tokens.length; };
+    if (token_is(source, tokens.get(index), "export")) {
+        index = skip_comment_tokens(tokens, index + 1usize);
+    };
+    if (index >= tokens.length || !token_is(source, tokens.get(index), "use")) {
+        return tokens.length;
+    };
+    return skip_comment_tokens(tokens, index + 1usize);
+};
+
 fn parser_parse_program(source: str, tokens: &vec::Vec[Token], path: str, layout: *u8) bool = {
     let mut parser = Parser{ layout = layout, index = 0usize, failed = false, named_base = false, path = path };
     while (!parser.failed && parser.index < tokens.length) {
@@ -926,7 +959,16 @@ fn parser_parse_program(source: str, tokens: &vec::Vec[Token], path: str, layout
         if (parser_take(source, tokens, &mut parser, "export")) {
         };
         if (parser_take(source, tokens, &mut parser, "use")) {
+            let import_start = skip_comment_tokens(tokens, parser.index);
             if (!parser_parse_import(source, tokens, &mut parser)) { break; };
+            let next = adjacent_import_target(source, tokens, parser.index);
+            if (next < tokens.length) {
+                let current_is_c = is_header_import(source, tokens.get(import_start));
+                let next_is_c = is_header_import(source, tokens.get(next));
+                if (current_is_c == next_is_c) {
+                    parser.layout[parser.index - 1usize] = 6u8;
+                };
+            };
         } else if (parser_at(source, tokens, &mut parser, "type")) {
             if (!parser_parse_type_decl(source, tokens, &mut parser)) { break; };
         } else if (parser_at(source, tokens, &mut parser, "fn")) {
@@ -956,11 +998,11 @@ fn append_bytes(out: &mut vec::Vec[u8], text: str) void = {
 };
 
 fn put_token(out: &mut vec::Vec[u8], source: str, token: Token, indent: usize,
-             continuation: &mut bool) void = {
+             continuation: &mut bool, indent_width: usize) void = {
     if (out.length == 0usize || out.data![out.length - 1usize] == 10u8) {
         let mut level = indent;
         if (*continuation) { level += 1usize; *continuation = false; };
-        for (let _i in 0..(level * 4usize)) { out.push(32u8); };
+        for (let _i in 0..(level * indent_width)) { out.push(32u8); };
     };
     append_bytes(out, source[token.start..token.end]);
 };
@@ -1026,7 +1068,7 @@ fn token_stream_matches(before: str, before_tokens: &vec::Vec[Token],
     return true;
 };
 
-fn format_source(source: str, path: str) (String | i32) = {
+fn format_source(source: str, path: str, style: Style) (String | i32) = {
     let mut tokens = vec::new[Token]();
     let mut out = vec::new[u8]();
     let mut delimiters = vec::new[u8]();
@@ -1060,7 +1102,7 @@ fn format_source(source: str, path: str) (String | i32) = {
         if (next_exists) { next = tokens.get(i + 1usize); };
         if (c_header) {
             append_bytes(&mut out, source[header_offset..token.start]);
-            put_token(&mut out, source, token, indent, &mut continuation);
+            put_token(&mut out, source, token, indent, &mut continuation, style.indent_width);
             header_offset = token.end;
             if (token_is(source, token, ">")) {
                 c_header = false;
@@ -1069,22 +1111,19 @@ fn format_source(source: str, path: str) (String | i32) = {
             i += 1usize;
             continue;
         };
-        if (token_is(source, token, "<") && i > 0usize) {
-            let previous = tokens.get(i - 1usize);
-            if (token_is(source, previous, "use")) {
-                if (out.length > 0usize && out.data![out.length - 1usize] != 32u8 &&
-                    out.data![out.length - 1usize] != 10u8) { out.push(32u8); };
-                put_token(&mut out, source, token, indent, &mut continuation);
-                c_header = true;
-                header_offset = token.end;
-                i += 1usize;
-                continue;
-            };
+        if (layout[i] == 7u8) {
+            if (out.length > 0usize && out.data![out.length - 1usize] != 32u8 &&
+                out.data![out.length - 1usize] != 10u8) { out.push(32u8); };
+            put_token(&mut out, source, token, indent, &mut continuation, style.indent_width);
+            c_header = true;
+            header_offset = token.end;
+            i += 1usize;
+            continue;
         };
         if (token.kind == 5u8) {
             if (out.length > 0usize && out.data![out.length - 1usize] != 10u8 &&
                 out.data![out.length - 1usize] != 32u8) { out.push(32u8); };
-            put_token(&mut out, source, token, indent, &mut continuation);
+            put_token(&mut out, source, token, indent, &mut continuation, style.indent_width);
             let comment: str = source[token.start..token.end];
             let mut line_comment: bool = false;
             if (comment.len >= 2usize) {
@@ -1110,7 +1149,7 @@ fn format_source(source: str, path: str) (String | i32) = {
             if (layout[i] != 1u8 &&
                 out.length > 0usize && out.data![out.length - 1usize] != 10u8 &&
                 out.data![out.length - 1usize] != 32u8) { out.push(32u8); };
-            put_token(&mut out, source, token, indent, &mut continuation);
+            put_token(&mut out, source, token, indent, &mut continuation, style.indent_width);
             delimiters.push(123u8);
             if (next_exists && token_is(source, next, "}")) {
                 if (!consume_closer(&mut delimiters, 125u8)) {
@@ -1136,7 +1175,7 @@ fn format_source(source: str, path: str) (String | i32) = {
             continuation = false;
             if (indent > 0usize) { indent -= 1usize; };
             ensure_newline(&mut out, false);
-            put_token(&mut out, source, token, indent, &mut continuation);
+            put_token(&mut out, source, token, indent, &mut continuation, style.indent_width);
             if (next_exists && (token_is(source, next, "else") ||
                 (next.kind == 5u8 && next.line == token.line))) {
                 out.push(32u8);
@@ -1167,17 +1206,18 @@ fn format_source(source: str, path: str) (String | i32) = {
                         end += 1usize;
                     };
                     if (end < tokens.length) {
-                        put_token(&mut out, source, token, indent, &mut continuation);
+                        put_token(&mut out, source, token, indent, &mut continuation, style.indent_width);
                         append_bytes(&mut out, source[token.end..tokens.get(end).end]);
                         i = end + 1usize;
                         continue;
                     };
                 };
-                if ((layout[i] == 5u8 || control_word(source, prev) || token_is(source, prev, "fn")) &&
+                if ((layout[i] == 5u8 || control_word(source, prev) || token_is(source, prev, "fn") ||
+                     token_is(source, tokens.get(callee), "return")) &&
                     out.length > 0usize && out.data![out.length - 1usize] != 32u8 &&
                     out.data![out.length - 1usize] != 10u8) { out.push(32u8); };
             };
-            put_token(&mut out, source, token, indent, &mut continuation);
+            put_token(&mut out, source, token, indent, &mut continuation, style.indent_width);
             delimiters.push(40u8);
             parens += 1usize;
             i += 1usize;
@@ -1187,21 +1227,22 @@ fn format_source(source: str, path: str) (String | i32) = {
             if (!consume_closer(&mut delimiters, 41u8)) { report("{path}:{token.line}:{token.column}: mismatched closing delimiter"); tokens.free(); out.free(); delimiters.free(); return 1; };
             if (parens == 0usize) { report("{path}:{token.line}:{token.column}: unmatched closing parenthesis"); tokens.free(); out.free(); delimiters.free(); return 1; };
             continuation = false;
-            put_token(&mut out, source, token, indent, &mut continuation);
+            put_token(&mut out, source, token, indent, &mut continuation, style.indent_width);
             parens -= 1usize;
             i += 1usize;
             continue;
         };
-        if (token_is(source, token, "[")) { put_token(&mut out, source, token, indent, &mut continuation); delimiters.push(91u8); brackets += 1usize; i += 1usize; continue; };
+        if (token_is(source, token, "[")) { put_token(&mut out, source, token, indent, &mut continuation, style.indent_width); delimiters.push(91u8); brackets += 1usize; i += 1usize; continue; };
         if (token_is(source, token, "]")) {
             if (!consume_closer(&mut delimiters, 93u8)) { report("{path}:{token.line}:{token.column}: mismatched closing delimiter"); tokens.free(); out.free(); delimiters.free(); return 1; };
             if (brackets == 0usize) { report("{path}:{token.line}:{token.column}: unmatched closing bracket"); tokens.free(); out.free(); delimiters.free(); return 1; };
             continuation = false;
-            put_token(&mut out, source, token, indent, &mut continuation); brackets -= 1usize; i += 1usize; continue;
+            put_token(&mut out, source, token, indent, &mut continuation, style.indent_width); brackets -= 1usize; i += 1usize; continue;
         };
         if (token_is(source, token, ";")) {
-            put_token(&mut out, source, token, indent, &mut continuation);
+            put_token(&mut out, source, token, indent, &mut continuation, style.indent_width);
             if (next_exists && next.kind == 5u8 && next.line == token.line) { out.push(32u8); }
+            else if (layout[i] == 6u8) { ensure_newline(&mut out, false); }
             else if (braces > 0usize && parens == 0usize && brackets == 0usize) { ensure_newline(&mut out, false); }
             else if (braces == 0usize) { ensure_newline(&mut out, true); }
             else { out.push(32u8); };
@@ -1209,35 +1250,35 @@ fn format_source(source: str, path: str) (String | i32) = {
             continue;
         };
         if (token_is(source, token, ",")) {
-            put_token(&mut out, source, token, indent, &mut continuation);
+            put_token(&mut out, source, token, indent, &mut continuation, style.indent_width);
             if (next_exists && next.kind == 5u8 && next.line == token.line) { out.push(32u8); }
             else if (braces > 0usize && parens == 0usize && brackets == 0usize) { ensure_newline(&mut out, false); }
-            else if ((parens > 0usize || brackets > 0usize) && current_line_width(&mut out) >= 100usize) {
+            else if ((parens > 0usize || brackets > 0usize) && current_line_width(&mut out) >= style.line_width) {
                 ensure_newline(&mut out, false);
                 continuation = true;
             } else { out.push(32u8); };
             i += 1usize;
             continue;
         };
-        if (token_is(source, token, ":")) { put_token(&mut out, source, token, indent, &mut continuation); out.push(32u8); i += 1usize; continue; };
-        if (token_is(source, token, ".") || token_is(source, token, "::")) { put_token(&mut out, source, token, indent, &mut continuation); i += 1usize; continue; };
+        if (token_is(source, token, ":")) { put_token(&mut out, source, token, indent, &mut continuation, style.indent_width); out.push(32u8); i += 1usize; continue; };
+        if (token_is(source, token, ".") || token_is(source, token, "::")) { put_token(&mut out, source, token, indent, &mut continuation, style.indent_width); i += 1usize; continue; };
         if (layout[i] == 3u8 || token_is(source, token, "..")) {
             if (layout[i] == 3u8 && i > 0usize && is_word(&tokens, i - 1usize) &&
                 out.length > 0usize && out.data![out.length - 1usize] != 32u8) { out.push(32u8); };
-            put_token(&mut out, source, token, indent, &mut continuation);
+            put_token(&mut out, source, token, indent, &mut continuation, style.indent_width);
             i += 1usize;
             continue;
         };
         if (binary_op(source, token)) {
             if (layout[i] == 2u8 && next_exists &&
                 current_line_width(&mut out) + (token.end - token.start) +
-                (next.end - next.start) + 2usize > 100usize) {
+                (next.end - next.start) + 2usize > style.line_width) {
                 ensure_newline(&mut out, false);
                 continuation = true;
             };
             if (out.length > 0usize && out.data![out.length - 1usize] != 32u8 &&
                 out.data![out.length - 1usize] != 10u8) { out.push(32u8); };
-            put_token(&mut out, source, token, indent, &mut continuation);
+            put_token(&mut out, source, token, indent, &mut continuation, style.indent_width);
             out.push(32u8);
             i += 1usize;
             continue;
@@ -1252,7 +1293,7 @@ fn format_source(source: str, path: str) (String | i32) = {
                 out.length > 0usize && out.data![out.length - 1usize] != 32u8 &&
                 out.data![out.length - 1usize] != 10u8) { out.push(32u8); };
         };
-        put_token(&mut out, source, token, indent, &mut continuation);
+        put_token(&mut out, source, token, indent, &mut continuation, style.indent_width);
         i += 1usize;
     };
     if (delimiters.length != 0usize || braces != 0usize || parens != 0usize || brackets != 0usize) {
@@ -1412,7 +1453,7 @@ fn write_atomic(path: str, contents: str, mode: u32) bool = {
     return renamed;
 };
 
-fn process_file(path: str, check: bool, diff: bool) i32 = {
+fn process_file(path: str, check: bool, diff: bool, style: Style) i32 = {
     if (is_symlink(path)) {
         report("zovfmt: skipping symbolic link {path}");
         return 0;
@@ -1428,7 +1469,7 @@ fn process_file(path: str, check: bool, diff: bool) i32 = {
         case let s: String => s,
         case _ => { report("zovfmt: cannot read {path}"); return 2; },
     };
-    let formatted_result = format_source(original.view(), path);
+    let formatted_result = format_source(original.view(), path, style);
     let mut formatted: String = match (formatted_result) {
         case let s: String => s,
         case _ => { original.free(); return 2; },
@@ -1468,16 +1509,16 @@ fn copy_c_name(pointer: *u8, length: usize) String = {
     return String::fromowned(buffer, length, length + 1usize);
 };
 
-fn process_path(path: str, check: bool, diff: bool) i32 = {
+fn process_path(path: str, check: bool, diff: bool, style: Style) i32 = {
     if (is_symlink(path)) {
         report("zovfmt: skipping symbolic link {path}");
         return 0;
     };
-    if (fs::isdir(path)) { return process_directory(path, check, diff); };
-    return process_file(path, check, diff);
+    if (fs::isdir(path)) { return process_directory(path, check, diff, style); };
+    return process_file(path, check, diff, style);
 };
 
-fn process_directory(path: str, check: bool, diff: bool) i32 = {
+fn process_directory(path: str, check: bool, diff: bool, style: Style) i32 = {
     let c_path: String = path + "\0";
     let raw: nullable *d::DIR = d::opendir(c_path.view().data as *void);
     c_path.free();
@@ -1498,10 +1539,10 @@ fn process_directory(path: str, check: bool, diff: bool) i32 = {
         if (name.view() == "." || name.view() == "..") { name.free(); continue; };
         let child: String = path_join(path, name.view());
         if (fs::isdir(child.view())) {
-            let rc = process_path(child.view(), check, diff);
+            let rc = process_path(child.view(), check, diff, style);
             if (rc > status) { status = rc; };
         } else if (has_zov_extension(name.view())) {
-            let rc = process_path(child.view(), check, diff);
+            let rc = process_path(child.view(), check, diff, style);
             if (rc > status) { status = rc; };
         };
         child.free();
@@ -1530,12 +1571,113 @@ fn read_stdin() (String | i32) = {
     return String::fromowned(p, length, capacity);
 };
 
+fn config_number(value: str, max: usize) usize = {
+    if (value.len == 0usize || value.data[0usize] == 48u8) { return 0usize; };
+    let mut number = 0usize;
+    for (let i in 0..value.len) {
+        let ch = value.data[i];
+        if (!is_digit(ch)) { return 0usize; };
+        number = number * 10usize + ((ch - 48u8) as usize);
+        if (number > max) { return 0usize; };
+    };
+    return number;
+};
+
+fn valid_config_root(root: str) bool = {
+    if (root.len == 0usize || root.data[0usize] == 47u8) { return false; };
+    let parts = split::splitbyte(root, 47u8);
+    defer parts.free();
+    for (let i in 0..parts.length) {
+        if (parts.get(i) == "..") { return false; };
+    };
+    return true;
+};
+
+fn config_line_end(line: str) usize = {
+    let mut quote = 0u8;
+    for (let i in 0..line.len) {
+        let ch = line.data[i];
+        if (quote != 0u8) {
+            if (ch == quote) { quote = 0u8; };
+        } else if (ch == 34u8 || ch == 39u8) {
+            quote = ch;
+        } else if (ch == 35u8) {
+            return i;
+        };
+    };
+    return line.len;
+};
+
+fn load_config(path: str, style: &mut Style, root: &mut String) bool = {
+    let input: String = match (fs::readstr(path)) {
+        case let s: String => s,
+        case _ => { report("{path}: cannot read configuration"); return false; },
+    };
+    defer input.free();
+    let lines = split::lines(input.view());
+    defer lines.free();
+    let mut seen = 0u8;
+    for (let i in 0..lines.length) {
+        let raw = lines.get(i);
+        let end = config_line_end(raw);
+        let line = text::trim(raw[0..end]);
+        if (line.len == 0usize) { continue; };
+        let mut equals = 0usize;
+        while (equals < line.len && line.data[equals] != 61u8) { equals += 1usize; };
+        let line_number = i + 1usize;
+        if (equals == line.len) { report("{path}:{line_number}: expected key = value"); return false; };
+        let key = text::trim(line[0..equals]);
+        let value = text::trim(line[equals + 1usize..line.len]);
+        let mut bit = 0u8;
+        if (key == "root") { bit = 1u8; }
+        else if (key == "indent_width") { bit = 2u8; }
+        else if (key == "line_width") { bit = 4u8; }
+        else { report("{path}:{line_number}: unknown option {key}"); return false; };
+        if ((seen & bit) != 0u8) { report("{path}:{line_number}: duplicate option {key}"); return false; };
+        seen = seen | bit;
+        if (key == "root") {
+            if (value.len < 2usize) { report("{path}:{line_number}: expected a quoted root"); return false; };
+            let quote = value.data[0usize];
+            if ((quote != 34u8 && quote != 39u8) || value.data[value.len - 1usize] != quote) {
+                report("{path}:{line_number}: expected a quoted root");
+                return false;
+            };
+            let scope: str = value[1usize..value.len - 1usize];
+            for (let j in 0..scope.len) {
+                let ch = scope.data[j];
+                if (ch < 32u8 || ch == 127u8 || ch == quote || (quote == 34u8 && ch == 92u8)) {
+                    report("{path}:{line_number}: expected an unescaped single-line root");
+                    return false;
+                };
+            };
+            if (!valid_config_root(scope)) {
+                report("{path}:{line_number}: root must be relative and cannot contain '..' components");
+                return false;
+            };
+            *root = "" + scope;
+        } else if (key == "indent_width") {
+            let width = config_number(value, 16usize);
+            if (width == 0usize) { report("{path}:{line_number}: indent_width must be 1 to 16"); return false; };
+            style.indent_width = width;
+        } else {
+            let width = config_number(value, 240usize);
+            if (width < 20usize) { report("{path}:{line_number}: line_width must be 20 to 240"); return false; };
+            style.line_width = width;
+        };
+    };
+    return true;
+};
+
 export fn main() i32 = {
     let argc = env::argscount();
     let mut check: bool = false;
     let mut diff: bool = false;
     let mut stdin_filepath: str = "<stdin>";
-    let mut file_count: usize = 0usize;
+    let mut stdin_named = false;
+    let mut config_path: str = "zovfmt.toml";
+    let mut explicit_config = false;
+    let mut paths = vec::new[str]();
+    defer paths.free();
     let mut positional_only: bool = false;
     let mut i: usize = 1usize;
     while (i < argc) {
@@ -1543,10 +1685,10 @@ export fn main() i32 = {
         if (arg == "--" && !positional_only) {
             positional_only = true;
         } else if (positional_only) {
-            file_count += 1usize;
+            paths.push(arg);
         } else if (arg == "--help" || arg == "-h") {
-            io::println("Usage: zovfmt [--check | --diff] [--stdin-filepath PATH] [PATH ...]");
-            io::println("Format Zov source files and recursively walk directories, or use stdin/stdout.");
+            io::println("Usage: zovfmt [--check | --diff] [--config PATH] [--stdin-filepath PATH] [PATH ...]");
+            io::println("Format explicit paths or the root in zovfmt.toml. Piped input goes to stdout.");
             return 0;
         } else if (arg == "--version") {
             io::println("zovfmt 0.1.0-dev");
@@ -1562,24 +1704,43 @@ export fn main() i32 = {
             };
             i += 1usize;
             stdin_filepath = env::argat(i);
+            stdin_named = true;
+        } else if (arg == "--config") {
+            if (i + 1usize >= argc) {
+                report("zovfmt: --config requires a path");
+                return 2;
+            };
+            i += 1usize;
+            config_path = env::argat(i);
+            explicit_config = true;
         } else {
             let mut is_path: bool = true;
             if (arg.len > 0usize) {
                 if (arg[0usize] == 45u8) { is_path = false; };
             };
-            if (is_path) { file_count += 1usize; }
+            if (is_path) { paths.push(arg); }
             else { report("zovfmt: unknown option {arg}"); return 2; };
         };
         i += 1usize;
     };
     if (check && diff) { report("zovfmt: choose either --check or --diff"); return 2; };
-    if (file_count == 0usize) {
+    if (stdin_named && paths.length != 0usize) {
+        report("zovfmt: --stdin-filepath requires stdin input");
+        return 2;
+    };
+    let mut style = Style{ indent_width = 4usize, line_width = 100usize };
+    let mut root: String = String::from("");
+    defer root.free();
+    if (explicit_config || fs::exists(config_path) || is_symlink(config_path)) {
+        if (!load_config(config_path, &mut style, &mut root)) { return 2; };
+    };
+    if (paths.length == 0usize && (stdin_named || zdir::zovfmt_stdin_is_stream() != 0)) {
         let input_result = read_stdin();
         let input: String = match (input_result) {
             case let s: String => s,
             case _ => { report("{stdin_filepath}: cannot read stdin"); return 2; },
         };
-        let result = format_source(input.view(), stdin_filepath);
+        let result = format_source(input.view(), stdin_filepath, style);
         let output: String = match (result) {
             case let s: String => s,
             case _ => { input.free(); return 2; },
@@ -1596,31 +1757,25 @@ export fn main() i32 = {
         output.free(); input.free();
         return 0;
     };
+    let mut prefix_end = 0usize;
+    for (let index in 0..config_path.len) {
+        if (config_path.data[index] == 47u8) { prefix_end = index + 1usize; };
+    };
+    let mut root_path: str = ".";
+    if (root.len() != 0usize) { root_path = root.view(); };
+    let scope: String = config_path[0..prefix_end] + root_path;
+    defer scope.free();
+    if (paths.length == 0usize) { return process_path(scope.view(), check, diff, style); };
     let mut status: i32 = 0;
-    positional_only = false;
-    i = 1usize;
-    while (i < argc) {
-        let arg = env::argat(i);
-        if (arg == "--" && !positional_only) {
-            positional_only = true;
-        } else if (positional_only) {
-            let rc = process_path(arg, check, diff);
-            if (rc > status) { status = rc; };
-        } else if (arg == "--stdin-filepath") {
-            i += 1usize;
-        } else if (arg == "--check" || arg == "--diff" || arg == "--version" ||
-            arg == "--help" || arg == "-h") {
+    for (let index in 0..paths.length) {
+        let path = paths.get(index);
+        let mut rc: i32 = 0;
+        if (path == "." || path == "./") {
+            rc = process_path(scope.view(), check, diff, style);
         } else {
-            let mut is_option: bool = false;
-            if (arg.len > 0usize) {
-                if (arg[0usize] == 45u8) { is_option = true; };
-            };
-            if (!is_option) {
-                let rc = process_path(arg, check, diff);
-                if (rc > status) { status = rc; };
-            };
+            rc = process_path(path, check, diff, style);
         };
-        i += 1usize;
+        if (rc > status) { status = rc; };
     };
     return status;
 };

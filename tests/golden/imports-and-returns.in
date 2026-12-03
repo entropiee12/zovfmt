@@ -1,0 +1,7 @@
+use std::env as env;
+export/* exported */use std::fs as fs;
+use/* first header */<sys/types.h>as types;
+export use/* second header */"stdio.h"as c;
+use <stdlib.h>as libc;
+fn plain(x:i32)i32={return(x+1);};
+fn commented(x:i32)i32={return/* keep */(x+1);};
