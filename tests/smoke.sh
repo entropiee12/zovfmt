@@ -193,4 +193,39 @@ fi
 cmp "$tmpdir/broken.original" "$tmpdir/broken.zov"
 cmp "$tmpdir/expected.zov" "$tmpdir/later.zov"
 
+project="$tmpdir/project"
+mkdir -p "$project/lib/std"
+printf 'fn example()i32={return 1;};\n' > "$project/lib/std/main.zov"
+cp "$project/lib/std/main.zov" "$project/outside.zov"
+cat > "$project/zovfmt.toml" <<'EOF'
+root = "lib/std" # Limit whole-project formatting
+indent_width = 2
+line_width = 30
+EOF
+(
+    cd "$project"
+    "$formatter" </dev/null
+    "$formatter" --check .
+    printf 'fn example() i32 = {\n  return 1;\n};\n' > "$tmpdir/config.expected"
+    cmp "$tmpdir/config.expected" lib/std/main.zov
+    printf 'fn example()i32={return 1;};\n' > "$tmpdir/config.original"
+    cmp "$tmpdir/config.original" outside.zov
+    cat outside.zov | "$formatter" > "$tmpdir/config.stdin"
+    cmp "$tmpdir/config.expected" "$tmpdir/config.stdin"
+    printf 'fn wrapped() void = { call(1111111111, 2222222222, 3333333333); };\n' |
+        "$formatter" > "$tmpdir/config.wrap"
+    grep -E '^[[:space:]]+3333333333' "$tmpdir/config.wrap" >/dev/null
+    printf 'indent_width = 8\nindent_width = 2\n' > bad.toml
+    if "$formatter" --config bad.toml outside.zov; then
+        exit 1
+    else
+        test "$?" -eq 2
+    fi
+    cmp "$tmpdir/config.original" outside.zov
+    printf "root = 'lib/std'\nindent_width = 3\n" > alternate.toml
+    "$formatter" --config alternate.toml .
+    printf 'fn example() i32 = {\n   return 1;\n};\n' > "$tmpdir/config.expected"
+    cmp "$tmpdir/config.expected" lib/std/main.zov
+)
+
 printf '%s\n' 'zovfmt smoke tests passed' 

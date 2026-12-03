@@ -86,16 +86,22 @@ zovfmt [OPTIONS] [PATH ...]
 
 - With file paths, format each explicit file in place.
 - With directory paths, recursively format `.zov` files. Do not follow directory symlinks.
-- With no paths, read stdin and write formatted text to stdout.
+- With no paths or with `.`, use the configured root. With no paths and piped or redirected stdin, format the stream to stdout.
 - `--check`: do not write; exit 1 if any file differs.
 - `--diff`: print unified diffs; do not write; exit 1 if any file differs.
-- `--stdin-filepath PATH`: provide a filename for stdin diagnostics and configuration discovery.
+- `--stdin-filepath PATH`: provide a filename for stdin diagnostics and explicitly select stdin.
 - `--config PATH`: load an explicit config file.
 - `--version` and `--help`.
 
 Exit statuses: 0 for success/no changes, 1 for check or diff finding changes, and 2 for usage, configuration, parse, read, or write errors. Process all requested files where safe, report every failure, and return 2 if any file fails.
 
-Configuration is a later v1 feature. The initial release uses the style defaults above and may expose a small number of documented CLI overrides. When configuration is added, use a project-level `zovfmt.toml`, define precedence as built-in defaults → config file → CLI options, and use the shared Zov TOML library only after its API and distribution model are stable. Do not introduce a second ad-hoc config syntax.
+Load `zovfmt.toml` from the current directory, or use `--config PATH`.
+The supported top-level keys are `root` (a relative quoted path without
+`..` components, resolved from the config file), `indent_width` (1–16),
+and `line_width` (20–240). Defaults are `"."`, 4, and 100. Other explicit
+paths override the root. Apply the configured style to both file and stdin
+formatting. Reject invalid values, unknown keys, and duplicate keys before
+processing any source. See the README for the supported TOML subset.
 
 ## 8. Safe file handling
 
@@ -156,10 +162,10 @@ The current implementation is an early Zov-source prototype. It includes:
 - A lossless lexer that retains raw token text, string and character literals, line comments, and block comments.
 - A syntax-validation pass for current Zov imports, type declarations and aliases, generic and receiver functions, tests, types, statements, match arms, and expressions.
 - A post-format re-lex and token-stream comparison that aborts if any token kind or spelling changes.
-- A CLI for explicit files, recursive directory traversal of `.zov` files, stdin/stdout, `--stdin-filepath`, `--check`, `--diff`, `--help`, and `--version`; `--diff` emits one unified hunk with up to three context lines, and diagnostics are written to stderr.
-- Exclusive same-directory temporary creation with `mkstemp`, flushed writes, and atomic rename. Temporary mode follows the process umask; original file mode bits are not preserved.
+- A CLI for explicit files, recursive directory traversal of `.zov` files, stdin/stdout, `--stdin-filepath`, `--config`, `--check`, `--diff`, `--help`, and `--version`; `--diff` emits one unified hunk with up to three context lines, and diagnostics are written to stderr.
+- Exclusive same-directory temporary creation with `mkstemp`, flushed writes, and atomic rename. In-place replacement preserves file permission bits.
 
-The parser is a syntax gate, not a semantic analyzer or AST printer. It rejects syntax errors before any output or in-place replacement. The layout pass remains token-based and conservative: it applies four-space indentation, validates delimiter kinds and nesting order, preserves C-header import interiors and literal spelling, verifies the complete token stream is unchanged, keeps same-line comments attached, skips explicitly supplied symbolic links, emits a single-hunk unified diff, and wraps parenthesized or bracketed lists after commas once a line exceeds 100 columns. It does **not** yet choose grammar-aware breaks, recurse into directories, preserve original file modes, or load `zovfmt.toml`. The syntax-corpus, idempotence, comment-placement, token-preservation, semantic-preservation, and platform acceptance gates have not been completed. Treat this as an early prototype and review output before adopting it.
+The parser is a syntax gate, not a semantic analyzer or AST printer. It rejects syntax errors before any output or in-place replacement. The layout pass remains token-based and conservative: it applies configurable indentation, validates delimiter kinds and nesting order, preserves C-header import interiors and literal spelling, verifies the complete token stream is unchanged, keeps same-line comments attached, skips explicitly supplied symbolic links, emits a single-hunk unified diff, and wraps parenthesized or bracketed lists after commas at the configured line-width target. It preserves permission bits during replacement. The syntax-corpus, idempotence, comment-placement, token-preservation, semantic-preservation, and platform acceptance gates have not been completed. Treat this as an early prototype and review output before adopting it.
 
 The Zov compiler successfully compiled `src/main.zov` on the development host. It emitted warnings in generated C. This is build evidence only; it is not a corpus or behavior verification result.
 
