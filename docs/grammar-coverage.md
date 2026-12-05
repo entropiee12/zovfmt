@@ -2,7 +2,8 @@
 
 Audited for [ENT-5](https://linear.app/entropiee/issue/ENT-5/finish-zovfmt-compatibility-and-safety-gates)
 against Zov `a9965c5beb405bd4e371639c642a05964ca2fd71`, the compiler
-revision in the formatter's CI workflow. The compiler's lexer and parser
+revision used for the original audit. The current compatibility pin is in
+[build.yml](../.github/workflows/build.yml). The compiler's lexer and parser
 define the syntax. The table maps grammar families to representative
 fixtures, without treating one fixture as coverage of every production.
 
@@ -17,23 +18,12 @@ fixtures, without treating one fixture as coverage of every production.
 | Blocks, branches, loops, jumps, defer and match arms | Compiler `02_defer.zov`, `04_union_try.zov`, `15_capstone_interpreter.zov`, `28_return_paths.zov`, `35_union_payload.zov`; formatter `syntax.in` |
 | Test blocks, comments and assertion text | Compiler `11_test_blocks.zov`, `40_assert_panic.zov`; formatter `comments.in` and the assertion text smoke check |
 
-## Confirmed gaps
+## Regression coverage
 
-| Input | Pinned compiler | Formatter |
-| --- | --- | --- |
-| `assert /* diagnostic */ ( 1+2==3 );` inside a function | Emits assertion text containing `1+2==3 ` | Reformats the expression and changes the embedded panic message. Add a differential case that normalizes coordinates while comparing the message. |
-| `type Choice = enum { First = 1.5 };` | Rejects the floating-point discriminant with E0213 | Accepts it. Require an integer token and test rejection in file mode. |
-| `let x = 1{field=2};` inside a function | Rejects the initializer base with E0206 | Accepts it. Test malformed initializer bases while retaining valid named and generic initializers. |
-
-## Focused fixture additions
-
-- Add positive fixtures for an omitted slice start (`a[..1]`), a dotted
-  initializer with trailing zero-fill (`Point{.x=3,..}`), and an explicit
-  negative enum discriminant (`First = -2`). The pinned compiler and
-  formatter accepted these probes. Drive them through the differential
-  harness so they stay covered.
-- Add byte-preservation coverage for escaped literals and comments within
-  delimiters, with an idempotence check.
-- Grow the malformed-input suite beyond the existing unclosed block.
-  Include the balanced cases above, invalid tokens, unclosed literals or
-  comments, and mismatched delimiters. Check status 2 and unchanged input.
+- The [differential grammar fixture](../tests/differential/grammar.zov) covers
+  comments between `assert` and its parentheses, omitted slice starts, dotted
+  zero-fill initializers, and negative enum discriminants. The corpus compares
+  generated C after normalizing source coordinates, and checks idempotence.
+- The [smoke suite](../tests/smoke.sh) checks that invalid enum discriminants,
+  invalid initializer bases, unsupported characters, unclosed comments and
+  literals, and mismatched delimiters are rejected without altering the file.

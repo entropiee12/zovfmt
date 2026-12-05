@@ -114,7 +114,7 @@ For in-place writes:
 5. Flush and close the temporary file, then atomically replace the original.
 6. Clean up temporary files on failure.
 
-Never truncate the source before the formatted output is ready. A directory walk must skip symlinked directories. If an explicitly supplied path is a symlink, report that it is skipped rather than silently replacing its target. Check and diff modes must never modify files.
+Never truncate the source before the formatted output is ready. A directory walk must skip symlinked directories. If a supplied source path or configured source root is a symlink or traverses a symlinked directory, report that it is skipped. Check and diff modes must never modify files.
 
 ## 9. Implementation shape
 
