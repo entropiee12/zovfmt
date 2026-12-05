@@ -5,6 +5,7 @@ script_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 formatter=${ZOVFMT:-"$script_dir/zovfmt"}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/zovfmt-smoke.XXXXXX")
 trap 'rm -rf "$tmpdir"' EXIT HUP INT TERM
+tmpdir=$(CDPATH= cd -- "$tmpdir" && pwd -P)
 
 tree="$tmpdir/tree"
 mkdir -p "$tree/nested" "$tmpdir/outside"
@@ -38,6 +39,28 @@ fi
 cmp "$tmpdir/original.zov" "$tree/nested/main.zov"
 test "$tree/nested/main.zov" -ef "$tmpdir/original-inode.zov"
 test -z "$(find "$tree" -name '*.zovfmt.*' -print)"
+
+# Patch readers must resolve the exact original path, including whitespace.
+(
+    cd "$tmpdir"
+    cp original.zov 'with space.zov'
+    status=0
+    "$formatter" --diff 'with space.zov' > spaced.diff || status=$?
+    test "$status" -eq 1
+    cmp original.zov 'with space.zov'
+    git apply --no-index -p0 spaced.diff
+    "$formatter" --check 'with space.zov'
+)
+
+# The final component may be regular even when its parent is a symlink.
+cp "$tmpdir/outside/linked.zov" "$tmpdir/linked.original"
+"$formatter" "$tree/linked-directory/linked.zov" 2> "$tmpdir/link.stderr"
+grep -F 'skipping path through symbolic link' "$tmpdir/link.stderr" >/dev/null
+cmp "$tmpdir/linked.original" "$tmpdir/outside/linked.zov"
+printf 'root = "tree/linked-directory/."\n' > "$tmpdir/linked.toml"
+"$formatter" --config "$tmpdir/linked.toml" . 2> "$tmpdir/link.stderr"
+grep -F 'skipping path through symbolic link' "$tmpdir/link.stderr" >/dev/null
+cmp "$tmpdir/linked.original" "$tmpdir/outside/linked.zov"
 
 # Explicit generic arguments use brackets before the call, not indexing.
 cat > "$tmpdir/generic.zov" <<'EOF'

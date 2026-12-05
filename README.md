@@ -4,16 +4,6 @@ Early-stage source formatter, written in [Zov](https://github.com/entropiee12/zo
 
 ## Install
 
-Download the archive for your system from [Releases](https://github.com/entropiee12/zovfmt/releases)
-and verify it against `SHA256SUMS`. Extract it and put the archive's `bin`
-directory on your `PATH`. The binary is standalone.
-
-| System | Archive suffix |
-| --- | --- |
-| Windows x86_64 | `windows-x86_64.tar.gz` |
-| macOS Intel / Apple silicon | `macos-x86_64.tar.gz` / `macos-aarch64.tar.gz` |
-| Linux x86_64 / ARM64 | `linux-x86_64.tar.gz` / `linux-aarch64.tar.gz` |
-
 To build and install from a local checkout with Zov 0.10.0 or newer:
 
 ```sh
@@ -24,6 +14,16 @@ zov pkg install ./zovfmt --prefix "$HOME/.local"
 Add the prefix's `bin` directory to your `PATH`. On Windows, run the
 source installation from MSYS2 MinGW64 with GCC, `make`, and coreutils
 available. The installed `zovfmt.exe` also runs from PowerShell.
+
+When a tagged release is available, download the archive for your system from [Releases](https://github.com/entropiee12/zovfmt/releases)
+and verify it against `SHA256SUMS`. Extract it and put the archive's `bin`
+directory on your `PATH`. The binary is standalone.
+
+| System | Archive suffix |
+| --- | --- |
+| Windows x86_64 | `windows-x86_64.tar.gz` |
+| macOS Intel / Apple silicon | `macos-x86_64.tar.gz` / `macos-aarch64.tar.gz` |
+| Linux x86_64 / ARM64 | `linux-x86_64.tar.gz` / `linux-aarch64.tar.gz` |
 
 ## Build
 
@@ -54,7 +54,7 @@ cat file.zov | ./zovfmt --stdin-filepath file.zov
 | Input or mode | Behavior |
 | --- | --- |
 | Explicit file | Format in place using atomic replacement. Preserve POSIX permissions and reject writes to Windows read-only files. |
-| Directory | Recurse into directories and select `.zov` files. Skip symlinks. |
+| Directory | Recurse into directories and select `.zov` files. Skip symlinks and paths through symlinked directories. |
 | No path or `.` | Format the configured root. With no path, piped or redirected input is formatted to stdout. |
 | `--check` / `--diff` | Read-only. Diff goes to stdout, and diagnostics go to stderr. |
 
