@@ -1,7 +1,11 @@
+Warning: truncated output (original token count: 21531)
+Total output lines: 1932
+
 use std::env as env;
 use std::fs as fs;
 use std::io as io;
 use std::mem as mem;
+use std::proc as proc;
 use std::vec as vec;
 use std::str as text;
 use std::strsplit as split;
@@ -472,829 +476,7 @@ fn parser_parse_match(source: str, tokens: &vec::Vec[Token], parser: &mut Parser
             parser_at(source, tokens, parser, "continue")) {
             if (parser_take(source, tokens, parser, "return") &&
                 !parser_at(source, tokens, parser, ",") && !parser_at(source, tokens, parser, "}")) {
-                if (!parser_parse_expression(source, tokens, parser)) { return false; };
-            } else {
-                parser_take(source, tokens, parser, "break");
-                parser_take(source, tokens, parser, "continue");
-            };
-        } else if (parser_at(source, tokens, parser, "\{")) {
-            if (!parser_parse_block(source, tokens, parser)) { return false; };
-        } else if (!parser_parse_expression(source, tokens, parser)) {
-            return false;
-        };
-        if (parser_take(source, tokens, parser, ",")) { continue; };
-        if (!parser_at(source, tokens, parser, "}")) {
-            parser_error(source, tokens, parser, "expected ',' between match arms");
-            return false;
-        };
-    };
-    return parser_expect(source, tokens, parser, "}");
-};
-
-fn parser_parse_primary(source: str, tokens: &vec::Vec[Token], parser: &mut Parser) bool = {
-    if (parser.failed) { return false; };
-    parser.named_base = false;
-    if (parser_at(source, tokens, parser, "match")) {
-        let ok = parser_parse_match(source, tokens, parser);
-        parser.named_base = false;
-        return ok;
-    };
-    let token = parser_peek(source, tokens, parser);
-    if (token.kind == 2u8 || parser_at(source, tokens, parser, "true") ||
-        parser_at(source, tokens, parser, "false") || parser_at(source, tokens, parser, "null")) {
-        parser.index += 1usize;
-        return true;
-    };
-    if (parser_ident(source, tokens, parser)) {
-        parser.named_base = true;
-        parser.index += 1usize;
-        return true;
-    };
-    if (parser_take(source, tokens, parser, "(")) {
-        if (!parser_parse_expression(source, tokens, parser)) { return false; };
-        return parser_expect(source, tokens, parser, ")");
-    };
-    if (parser_take(source, tokens, parser, "[")) {
-        if (!parser_at(source, tokens, parser, "]")) {
-            if (!parser_parse_expression(source, tokens, parser)) { return false; };
-            while (parser_take(source, tokens, parser, ",")) {
-                if (parser_at(source, tokens, parser, "]")) { break; };
-                if (!parser_parse_expression(source, tokens, parser)) { return false; };
-            };
-        };
-        parser.named_base = false;
-        return parser_expect(source, tokens, parser, "]");
-    };
-    parser_error(source, tokens, parser, "expected expression");
-    return false;
-};
-
-fn parser_bracket_is_type_args(source: str, tokens: &vec::Vec[Token], parser: &mut Parser) bool = {
-    if (!parser_at(source, tokens, parser, "[")) { return false; };
-    let mut index = parser.index + 1usize;
-    let mut depth: usize = 1usize;
-    while (index < tokens.length) {
-        let token = tokens.get(index);
-        if (token.kind == 5u8) { index += 1usize; continue; };
-        if (token_is(source, token, "[")) {
-            depth += 1usize;
-        } else if (token_is(source, token, "]")) {
-            depth -= 1usize;
-            if (depth == 0usize) {
-                index += 1usize;
-                while (index < tokens.length && tokens.get(index).kind == 5u8) {
-                    index += 1usize;
-                };
-                if (index >= tokens.length) { return false; };
-                let next = tokens.get(index);
-                return token_is(source, next, "(") || token_is(source, next, "\{");
-            };
-        };
-        index += 1usize;
-    };
-    return false;
-};
-
-fn parser_parse_postfix(source: str, tokens: &vec::Vec[Token], parser: &mut Parser) bool = {
-    if (!parser_parse_primary(source, tokens, parser)) { return false; };
-    while (!parser.failed) {
-        if (parser_take(source, tokens, parser, "(")) {
-            if (!parser_at(source, tokens, parser, ")")) {
-                if (!parser_parse_expression(source, tokens, parser)) { return false; };
-                while (parser_take(source, tokens, parser, ",")) {
-                    if (parser_at(source, tokens, parser, ")")) { break; };
-                    if (!parser_parse_expression(source, tokens, parser)) { return false; };
-                };
-            };
-            if (!parser_expect(source, tokens, parser, ")")) { return false; };
-            parser.named_base = false;
-            continue;
-        };
-        if (parser_at(source, tokens, parser, "\{")) {
-            if (!parser.named_base) {
-                parser_error(source, tokens, parser, "expected a type name before struct initializer");
-                return false;
-            };
-            parser.layout[parser.index] = 1u8;
-            parser.index += 1usize;
-            if (!parser_at(source, tokens, parser, "}")) {
-                while (!parser.failed) {
-                    if (parser_take(source, tokens, parser, "..")) {
-                        break;
-                    };
-                    parser_take(source, tokens, parser, ".");
-                    if (!parser_expect_ident(source, tokens, parser) ||
-                        !parser_expect(source, tokens, parser, "=") ||
-                        !parser_parse_expression(source, tokens, parser)) { return false; };
-                    if (!parser_take(source, tokens, parser, ",")) { break; };
-                    if (parser_at(source, tokens, parser, "}")) { break; };
-                };
-            };
-            if (!parser_expect(source, tokens, parser, "}")) { return false; };
-            parser.named_base = false;
-            continue;
-        };
-        // Generic calls and struct literals use explicit bracketed type arguments.
-        // Their following call or literal delimiter distinguishes them from indexing.
-        if (parser_bracket_is_type_args(source, tokens, parser)) {
-            parser_take(source, tokens, parser, "[");
-            if (!parser_parse_type(source, tokens, parser)) { return false; };
-            while (parser_take(source, tokens, parser, ",")) {
-                if (!parser_parse_type(source, tokens, parser)) { return false; };
-            };
-            if (!parser_expect(source, tokens, parser, "]")) { return false; };
-            continue;
-        };
-        if (parser_take(source, tokens, parser, "[")) {
-            if (parser_take(source, tokens, parser, "..")) {
-                if (!parser_at(source, tokens, parser, "]") &&
-                    !parser_parse_expression(source, tokens, parser)) { return false; };
-            } else {
-                if (!parser_parse_expression(source, tokens, parser)) { return false; };
-                if (parser_take(source, tokens, parser, "..") &&
-                    !parser_at(source, tokens, parser, "]") &&
-                    !parser_parse_expression(source, tokens, parser)) { return false; };
-            };
-            if (!parser_expect(source, tokens, parser, "]")) { return false; };
-            parser.named_base = false;
-            continue;
-        };
-        if (parser_take(source, tokens, parser, ".")) {
-            if (!parser_expect_ident(source, tokens, parser)) { return false; };
-            parser.named_base = false;
-            continue;
-        };
-        if (parser_take(source, tokens, parser, "::")) {
-            if (!parser_expect_ident(source, tokens, parser)) { return false; };
-            parser.named_base = false;
-            continue;
-        };
-        if (parser_take(source, tokens, parser, "as")) {
-            if (!parser_parse_type(source, tokens, parser)) { return false; };
-            parser.named_base = false;
-            continue;
-        };
-        if (parser_take(source, tokens, parser, "?") || parser_take(source, tokens, parser, "!")) {
-            parser.named_base = false;
-            continue;
-        };
-        return true;
-    };
-    return false;
-};
-
-fn parser_parse_unary(source: str, tokens: &vec::Vec[Token], parser: &mut Parser) bool = {
-    if (parser_take(source, tokens, parser, "*") || parser_take(source, tokens, parser, "-") ||
-        parser_take(source, tokens, parser, "!") || parser_take(source, tokens, parser, "&") ||
-        parser_take(source, tokens, parser, "~")) {
-        parser.layout[parser.index - 1usize] = 3u8;
-        parser_take(source, tokens, parser, "mut");
-        let ok = parser_parse_unary(source, tokens, parser);
-        parser.named_base = false;
-        return ok;
-    };
-    return parser_parse_postfix(source, tokens, parser);
-};
-
-fn parser_parse_binary(source: str, tokens: &vec::Vec[Token], parser: &mut Parser,
-                       minimum: usize) bool = {
-    if (!parser_parse_unary(source, tokens, parser)) { return false; };
-    while (!parser.failed) {
-        let token = parser_peek(source, tokens, parser);
-        let precedence = parser_precedence(source, token);
-        if (precedence < minimum || precedence == 0usize) { break; };
-        parser.layout[parser.index] = 2u8;
-        parser.index += 1usize;
-        if (!parser_parse_binary(source, tokens, parser, precedence + 1usize)) { return false; };
-        parser.named_base = false;
-    };
-    return true;
-};
-
-fn parser_parse_expression(source: str, tokens: &vec::Vec[Token], parser: &mut Parser) bool = {
-    if (!parser_parse_binary(source, tokens, parser, 1usize)) { return false; };
-    if (parser_take(source, tokens, parser, "orelse")) {
-        let returns = parser_take(source, tokens, parser, "return");
-        if (returns || parser_take(source, tokens, parser, "break") ||
-            parser_take(source, tokens, parser, "continue")) {
-            if (returns && !parser_at(source, tokens, parser, ",") &&
-                !parser_at(source, tokens, parser, "}")) {
-                if (!parser_parse_expression(source, tokens, parser)) { return false; };
-            };
-            parser.named_base = false;
-            return true;
-        };
-        let ok = parser_parse_expression(source, tokens, parser);
-        parser.named_base = false;
-        return ok;
-    };
-    if (parser_take(source, tokens, parser, "=") || parser_take(source, tokens, parser, "+=") ||
-        parser_take(source, tokens, parser, "-=") || parser_take(source, tokens, parser, "*=") ||
-        parser_take(source, tokens, parser, "/=") || parser_take(source, tokens, parser, "%=") ||
-        parser_take(source, tokens, parser, "&=") || parser_take(source, tokens, parser, "|=") ||
-        parser_take(source, tokens, parser, "^=") || parser_take(source, tokens, parser, "<<=") ||
-        parser_take(source, tokens, parser, ">>=") || parser_take(source, tokens, parser, "=+") ||
-        parser_take(source, tokens, parser, "=-") || parser_take(source, tokens, parser, "=*") ||
-        parser_take(source, tokens, parser, "=/") || parser_take(source, tokens, parser, "=%") ||
-        parser_take(source, tokens, parser, "=&") || parser_take(source, tokens, parser, "=|") ||
-        parser_take(source, tokens, parser, "=^")) {
-        let ok = parser_parse_expression(source, tokens, parser);
-        parser.named_base = false;
-        return ok;
-    };
-    return true;
-};
-
-fn parser_parse_statement(source: str, tokens: &vec::Vec[Token], parser: &mut Parser) bool = {
-    if (parser_take(source, tokens, parser, "let")) {
-        parser_take(source, tokens, parser, "mut");
-        if (!parser_expect_ident(source, tokens, parser)) { return false; };
-        if (parser_take(source, tokens, parser, ":")) {
-            if (!parser_parse_type(source, tokens, parser)) { return false; };
-            if (parser_take(source, tokens, parser, "=") &&
-                !parser_parse_expression(source, tokens, parser)) { return false; };
-        } else if (parser_take(source, tokens, parser, "=")) {
-            if (!parser_parse_expression(source, tokens, parser)) { return false; };
-        } else {
-            parser_error(source, tokens, parser, "expected ':' or '=' in binding");
-            return false;
-        };
-        return parser_expect(source, tokens, parser, ";");
-    };
-    if (parser_take(source, tokens, parser, "defer")) {
-        return parser_parse_statement(source, tokens, parser);
-    };
-    if (parser_take(source, tokens, parser, "if")) {
-        if (!parser_expect(source, tokens, parser, "(") ||
-            !parser_parse_expression(source, tokens, parser) ||
-            !parser_expect(source, tokens, parser, ")") ||
-            !parser_parse_block(source, tokens, parser)) { return false; };
-        if (parser_take(source, tokens, parser, "else")) {
-            if (parser_at(source, tokens, parser, "if")) {
-                if (!parser_parse_statement(source, tokens, parser)) { return false; };
-            } else if (!parser_parse_block(source, tokens, parser)) { return false; };
-        };
-        parser_take(source, tokens, parser, ";");
-        return true;
-    };
-    if (parser_take(source, tokens, parser, "while")) {
-        if (!parser_expect(source, tokens, parser, "(") ||
-            !parser_parse_expression(source, tokens, parser) ||
-            !parser_expect(source, tokens, parser, ")") ||
-            !parser_parse_block(source, tokens, parser)) { return false; };
-        parser_take(source, tokens, parser, ";");
-        return true;
-    };
-    if (parser_take(source, tokens, parser, "for")) {
-        if (!parser_expect(source, tokens, parser, "(") ||
-            !parser_expect(source, tokens, parser, "let") ||
-            !parser_expect_ident(source, tokens, parser) ||
-            !parser_expect(source, tokens, parser, "in") ||
-            !parser_parse_expression(source, tokens, parser)) { return false; };
-        if (parser_take(source, tokens, parser, "..") &&
-            !parser_parse_expression(source, tokens, parser)) { return false; };
-        if (!parser_expect(source, tokens, parser, ")") ||
-            !parser_parse_block(source, tokens, parser)) { return false; };
-        parser_take(source, tokens, parser, ";");
-        return true;
-    };
-    if (parser_take(source, tokens, parser, "return")) {
-        if (!parser_at(source, tokens, parser, ";") &&
-            !parser_parse_expression(source, tokens, parser)) { return false; };
-        return parser_expect(source, tokens, parser, ";");
-    };
-    if (parser_take(source, tokens, parser, "break") ||
-        parser_take(source, tokens, parser, "continue")) {
-        return parser_expect(source, tokens, parser, ";");
-    };
-    if (parser_at(source, tokens, parser, "\{")) {
-        if (!parser_parse_block(source, tokens, parser)) { return false; };
-        parser_take(source, tokens, parser, ";");
-        return true;
-    };
-    if (!parser_parse_expression(source, tokens, parser)) { return false; };
-    return parser_expect(source, tokens, parser, ";");
-};
-
-fn parser_parse_block(source: str, tokens: &vec::Vec[Token], parser: &mut Parser) bool = {
-    if (!parser_expect(source, tokens, parser, "\{")) { return false; };
-    while (!parser.failed && !parser_at(source, tokens, parser, "}")) {
-        if (parser_peek(source, tokens, parser).kind == 0u8) {
-            parser_error(source, tokens, parser, "expected '}' before end of file");
-            return false;
-        };
-        if (!parser_parse_statement(source, tokens, parser)) { return false; };
-    };
-    return parser_expect(source, tokens, parser, "}");
-};
-
-fn parser_parse_generics(source: str, tokens: &vec::Vec[Token], parser: &mut Parser) bool = {
-    if (!parser_take(source, tokens, parser, "[")) { return true; };
-    if (!parser_expect_ident(source, tokens, parser)) { return false; };
-    while (parser_take(source, tokens, parser, ",")) {
-        if (!parser_expect_ident(source, tokens, parser)) { return false; };
-    };
-    return parser_expect(source, tokens, parser, "]");
-};
-
-fn parser_parse_import(source: str, tokens: &vec::Vec[Token], parser: &mut Parser) bool = {
-    let mut c_header = false;
-    if (parser_take(source, tokens, parser, "<")) {
-        // Keep the entire angle-header spelling verbatim during layout.
-        parser.layout[parser.index - 1usize] = 7u8;
-        c_header = true;
-        let mut closed = false;
-        while (!parser.failed && parser_peek(source, tokens, parser).kind != 0u8) {
-            if (parser_take(source, tokens, parser, ">")) { closed = true; break; };
-            parser.index += 1usize;
-        };
-        if (!closed) {
-            parser_error(source, tokens, parser, "expected '>' in C header import");
-            return false;
-        };
-    } else if (parser_peek(source, tokens, parser).kind == 2u8) {
-        c_header = true;
-        parser.index += 1usize;
-    } else {
-        let first = parser_peek(source, tokens, parser);
-        if (first.kind != 1u8) {
-            parser_error(source, tokens, parser, "expected module path");
-            return false;
-        };
-        parser.index += 1usize;
-        while (parser_take(source, tokens, parser, "::")) {
-            let segment = parser_peek(source, tokens, parser);
-            if (segment.kind != 1u8) {
-                parser_error(source, tokens, parser, "expected module path segment");
-                return false;
-            };
-            parser.index += 1usize;
-        };
-    };
-    let mut has_alias = false;
-    if (parser_take(source, tokens, parser, "as")) {
-        has_alias = true;
-        if (
-        !parser_expect_ident(source, tokens, parser)) { return false; };
-    };
-    if (c_header && !has_alias) {
-        parser_error(source, tokens, parser, "C header import requires an alias");
-        return false;
-    };
-    return parser_expect(source, tokens, parser, ";");
-};
-
-fn parser_parse_type_decl(source: str, tokens: &vec::Vec[Token], parser: &mut Parser) bool = {
-    if (!parser_expect(source, tokens, parser, "type") ||
-        !parser_expect_ident(source, tokens, parser) ||
-        !parser_parse_generics(source, tokens, parser) ||
-        !parser_expect(source, tokens, parser, "=")) { return false; };
-    let is_resource = parser_take(source, tokens, parser, "resource");
-    if (parser_take(source, tokens, parser, "struct")) {
-        if (!parser_expect(source, tokens, parser, "\{")) { return false; };
-        while (!parser.failed && !parser_at(source, tokens, parser, "}")) {
-            if (!parser_expect_ident(source, tokens, parser) ||
-                !parser_expect(source, tokens, parser, ":") ||
-                !parser_parse_type(source, tokens, parser)) { return false; };
-            if (!parser_take(source, tokens, parser, ",") &&
-                !parser_at(source, tokens, parser, "}")) {
-                parser_error(source, tokens, parser, "expected ',' between fields");
-                return false;
-            };
-        };
-        if (!parser_expect(source, tokens, parser, "}")) { return false; };
-        parser_take(source, tokens, parser, ";");
-        return true;
-    };
-    if (parser_take(source, tokens, parser, "enum")) {
-        if (!parser_expect(source, tokens, parser, "\{")) { return false; };
-        while (!parser.failed && !parser_at(source, tokens, parser, "}")) {
-            if (!parser_expect_ident(source, tokens, parser)) { return false; };
-            if (parser_take(source, tokens, parser, "=")) {
-                parser_take(source, tokens, parser, "-");
-                let number = parser_peek(source, tokens, parser);
-                if (!number.integer) {
-                    parser_error(source, tokens, parser, "expected integer enum value");
-                    return false;
-                };
-                parser.index += 1usize;
-            };
-            if (!parser_take(source, tokens, parser, ",") &&
-                !parser_at(source, tokens, parser, "}")) {
-                parser_error(source, tokens, parser, "expected ',' between enum cases");
-                return false;
-            };
-        };
-        if (!parser_expect(source, tokens, parser, "}")) { return false; };
-        parser_take(source, tokens, parser, ";");
-        return true;
-    };
-    if (is_resource) {
-        parser_error(source, tokens, parser, "resource types must be structs");
-        return false;
-    };
-    if (!parser_parse_type(source, tokens, parser)) { return false; };
-    return parser_expect(source, tokens, parser, ";");
-};
-
-fn parser_parse_function(source: str, tokens: &vec::Vec[Token], parser: &mut Parser) bool = {
-    if (!parser_expect(source, tokens, parser, "fn")) { return false; };
-    if (parser_take(source, tokens, parser, "(")) {
-        if (!parser_expect_ident(source, tokens, parser) ||
-            !parser_expect(source, tokens, parser, ":") ||
-            !parser_parse_type(source, tokens, parser) ||
-            !parser_expect(source, tokens, parser, ")") ||
-            !parser_expect_ident(source, tokens, parser)) { return false; };
-    } else if (!parser_expect_ident(source, tokens, parser)) { return false; };
-    if (!parser_parse_generics(source, tokens, parser) ||
-        !parser_expect(source, tokens, parser, "(")) { return false; };
-    if (!parser_at(source, tokens, parser, ")")) {
-        if (!parser_expect_ident(source, tokens, parser) ||
-            !parser_expect(source, tokens, parser, ":") ||
-            !parser_parse_type(source, tokens, parser)) { return false; };
-        while (parser_take(source, tokens, parser, ",")) {
-            if (parser_at(source, tokens, parser, ")")) { break; };
-            if (!parser_expect_ident(source, tokens, parser) ||
-                !parser_expect(source, tokens, parser, ":") ||
-                !parser_parse_type(source, tokens, parser)) { return false; };
-        };
-    };
-    if (!parser_expect(source, tokens, parser, ")")) { return false; };
-    if (!parser_at(source, tokens, parser, "=")) {
-        if (parser_at(source, tokens, parser, "(")) { parser.layout[parser.index] = 5u8; };
-        if (!parser_parse_type(source, tokens, parser)) { return false; };
-    };
-    if (!parser_expect(source, tokens, parser, "=")) { return false; };
-    if (!parser_parse_block(source, tokens, parser)) { return false; };
-    parser_take(source, tokens, parser, ";");
-    return true;
-};
-
-fn is_header_import(source: str, target: Token) bool = {
-    let first = source.data[target.start];
-    return token_is(source, target, "<") || first == 34u8;
-};
-
-fn adjacent_import_target(source: str, tokens: &vec::Vec[Token], start: usize) usize = {
-    // Comments between declarations form a boundary. Comments inside an import
-    // do not affect its kind.
-    let mut index = start;
-    if (index >= tokens.length) { return tokens.length; };
-    if (token_is(source, tokens.get(index), "export")) {
-        index = skip_comment_tokens(tokens, index + 1usize);
-    };
-    if (index >= tokens.length || !token_is(source, tokens.get(index), "use")) {
-        return tokens.length;
-    };
-    return skip_comment_tokens(tokens, index + 1usize);
-};
-
-fn parser_parse_program(source: str, tokens: &vec::Vec[Token], path: str, layout: *u8) bool = {
-    let mut parser = Parser{ layout = layout, index = 0usize, failed = false, named_base = false, path = path };
-    while (!parser.failed && parser.index < tokens.length) {
-        parser_skip_comments(source, tokens, &mut parser);
-        if (parser.index == tokens.length) { break; };
-        if (parser_take(source, tokens, &mut parser, "export")) {
-        };
-        if (parser_take(source, tokens, &mut parser, "use")) {
-            let import_start = skip_comment_tokens(tokens, parser.index);
-            if (!parser_parse_import(source, tokens, &mut parser)) { break; };
-            let next = adjacent_import_target(source, tokens, parser.index);
-            if (next < tokens.length) {
-                let current_is_c = is_header_import(source, tokens.get(import_start));
-                let next_is_c = is_header_import(source, tokens.get(next));
-                if (current_is_c == next_is_c) {
-                    parser.layout[parser.index - 1usize] = 6u8;
-                };
-            };
-        } else if (parser_at(source, tokens, &mut parser, "type")) {
-            if (!parser_parse_type_decl(source, tokens, &mut parser)) { break; };
-        } else if (parser_at(source, tokens, &mut parser, "fn")) {
-            if (!parser_parse_function(source, tokens, &mut parser)) { break; };
-        } else if (parser_take(source, tokens, &mut parser, "test")) {
-            let description = parser_peek(source, tokens, &mut parser);
-            if (description.kind != 2u8) {
-                parser_error(source, tokens, &mut parser, "expected test description string");
-                break;
-            };
-            if (source[description.start] != 34u8) {
-                parser_error(source, tokens, &mut parser, "expected test description string");
-                break;
-            };
-            parser.index += 1usize;
-            if (!parser_parse_block(source, tokens, &mut parser)) { break; };
-            parser_take(source, tokens, &mut parser, ";");
-        } else {
-            parser_error(source, tokens, &mut parser, "expected top-level declaration");
-        };
-    };
-    return !parser.failed;
-};
-
-fn append_bytes(out: &mut vec::Vec[u8], text: str) void = {
-    for (let i in 0..text.len) { out.push(text.data[i]); };
-};
-
-fn put_token(out: &mut vec::Vec[u8], source: str, token: Token, indent: usize,
-             continuation: &mut bool, indent_width: usize) void = {
-    if (out.length == 0usize || out.data![out.length - 1usize] == 10u8) {
-        let mut level = indent;
-        if (*continuation) { level += 1usize; *continuation = false; };
-        for (let _i in 0..(level * indent_width)) { out.push(32u8); };
-    };
-    append_bytes(out, source[token.start..token.end]);
-};
-
-fn ensure_newline(out: &mut vec::Vec[u8], blank: bool) void = {
-    if (out.length == 0usize) { return; };
-    if (out.data![out.length - 1usize] != 10u8) { out.push(10u8); };
-    if (blank && out.length > 1usize && out.data![out.length - 2usize] != 10u8) {
-        out.push(10u8);
-    };
-};
-
-fn current_line_width(out: &mut vec::Vec[u8]) usize = {
-    let mut i = out.length;
-    while (i > 0usize) {
-        if (out.data![i - 1usize] == 10u8) { break; };
-        i -= 1usize;
-    };
-    return out.length - i;
-};
-
-fn binary_op(source: str, token: Token) bool = {
-    let t: str = source[token.start..token.end];
-    return t == "=" || t == "+" || t == "-" || t == "*" || t == "/" || t == "%" ||
-           t == "&" || t == "|" || t == "^" || t == "<" || t == ">" || t == "==" ||
-           t == "!=" || t == "<=" || t == ">=" || t == "&&" || t == "||" ||
-           t == "=+" || t == "=-" || t == "=*" || t == "=/" || t == "=%" ||
-           t == "=&" || t == "=|" || t == "=^" || t == "+=" || t == "-=" ||
-           t == "*=" || t == "/=" || t == "%=" || t == "&=" || t == "|=" ||
-           t == "^=" || t == "<<" || t == ">>" || t == "<<=" || t == ">>=" ||
-           t == "=>" || t == "orelse";
-};
-
-fn control_word(source: str, token: Token) bool = {
-    return token_is(source, token, "if") || token_is(source, token, "while") ||
-           token_is(source, token, "for") || token_is(source, token, "match");
-};
-
-fn consume_closer(delimiters: &mut vec::Vec[u8], closer: u8) bool = {
-    if (delimiters.length == 0usize) { return false; };
-    let opener = delimiters.data![delimiters.length - 1usize];
-    let matches = (opener == 40u8 && closer == 41u8) ||
-                  (opener == 91u8 && closer == 93u8) ||
-                  (opener == 123u8 && closer == 125u8);
-    if (!matches) { return false; };
-    delimiters.length -= 1usize;
-    return true;
-};
-
-fn token_stream_matches(before: str, before_tokens: &vec::Vec[Token],
-                        after: str, after_tokens: &vec::Vec[Token]) bool = {
-    if (before_tokens.length != after_tokens.length) { return false; };
-    let mut index: usize = 0usize;
-    while (index < before_tokens.length) {
-        let left = before_tokens.get(index);
-        let right = after_tokens.get(index);
-        if (left.kind != right.kind || left.end - left.start != right.end - right.start) {
-            return false;
-        };
-        if (before[left.start..left.end] != after[right.start..right.end]) { return false; };
-        index += 1usize;
-    };
-    return true;
-};
-
-fn format_source(source: str, path: str, style: Style) (String | i32) = {
-    let mut tokens = vec::new[Token]();
-    let mut out = vec::new[u8]();
-    let mut delimiters = vec::new[u8]();
-    if (!lex(source, &mut tokens, path)) {
-        tokens.free();
-        out.free();
-        delimiters.free();
-        return 1;
-    };
-    let layout = mem::alloc[u8](tokens.length + 1usize);
-    defer mem::freeptr[u8](layout);
-    for (let j in 0..tokens.length) { layout[j] = 0u8; };
-    if (!parser_parse_program(source, &tokens, path, layout)) {
-        tokens.free();
-        out.free();
-        delimiters.free();
-        return 1;
-    };
-    let mut i: usize = 0usize;
-    let mut indent: usize = 0usize;
-    let mut braces: usize = 0usize;
-    let mut parens: usize = 0usize;
-    let mut brackets: usize = 0usize;
-    let mut continuation: bool = false;
-    let mut c_header: bool = false;
-    let mut header_offset: usize = 0usize;
-    while (i < tokens.length) {
-        let token = tokens.get(i);
-        let next_exists: bool = i + 1usize < tokens.length;
-        let mut next: Token = Token{ kind = 0u8, integer = false, start = 0usize, end = 0usize, line = 0usize, column = 0usize };
-        if (next_exists) { next = tokens.get(i + 1usize); };
-        if (c_header) {
-            append_bytes(&mut out, source[header_offset..token.start]);
-            put_token(&mut out, source, token, indent, &mut continuation, style.indent_width);
-            header_offset = token.end;
-            if (token_is(source, token, ">")) {
-                c_header = false;
-                if (next_exists && token_is(source, next, "as")) { out.push(32u8); };
-            };
-            i += 1usize;
-            continue;
-        };
-        if (layout[i] == 7u8) {
-            if (out.length > 0usize && out.data![out.length - 1usize] != 32u8 &&
-                out.data![out.length - 1usize] != 10u8) { out.push(32u8); };
-            put_token(&mut out, source, token, indent, &mut continuation, style.indent_width);
-            c_header = true;
-            header_offset = token.end;
-            i += 1usize;
-            continue;
-        };
-        if (token.kind == 5u8) {
-            if (out.length > 0usize && out.data![out.length - 1usize] != 10u8 &&
-                out.data![out.length - 1usize] != 32u8) { out.push(32u8); };
-            put_token(&mut out, source, token, indent, &mut continuation, style.indent_width);
-            let comment: str = source[token.start..token.end];
-            let mut line_comment: bool = false;
-            if (comment.len >= 2usize) {
-                if (comment[1usize] == 47u8) { line_comment = true; };
-            };
-            let mut multiline_comment: bool = false;
-            let mut comment_index: usize = 0usize;
-            while (comment_index < comment.len) {
-                if (comment[comment_index] == 10u8) { multiline_comment = true; };
-                comment_index += 1usize;
-            };
-            if (line_comment || multiline_comment) {
-                ensure_newline(&mut out, false);
-            } else if (next_exists && next.line == token.line) {
-                out.push(32u8);
-            } else {
-                ensure_newline(&mut out, false);
-            };
-            i += 1usize;
-            continue;
-        };
-        if (token_is(source, token, "\{")) {
-            if (layout[i] != 1u8 &&
-                out.length > 0usize && out.data![out.length - 1usize] != 10u8 &&
-                out.data![out.length - 1usize] != 32u8) { out.push(32u8); };
-            put_token(&mut out, source, token, indent, &mut continuation, style.indent_width);
-            delimiters.push(123u8);
-            if (next_exists && token_is(source, next, "}")) {
-                if (!consume_closer(&mut delimiters, 125u8)) {
-                    report("{path}:{token.line}:{token.column}: mismatched closing delimiter");
-                    tokens.free(); out.free(); delimiters.free(); return 1;
-                };
-                append_bytes(&mut out, "}");
-                i += 2usize;
-                continue;
-            };
-            braces += 1usize;
-            indent += 1usize;
-            if (!next_exists || next.kind != 5u8 || next.line != token.line) {
-                ensure_newline(&mut out, false);
-            };
-            i += 1usize;
-            continue;
-        };
-        if (token_is(source, token, "}")) {
-            if (!consume_closer(&mut delimiters, 125u8)) { report("{path}:{token.line}:{token.column}: mismatched closing delimiter"); tokens.free(); out.free(); delimiters.free(); return 1; };
-            if (braces == 0usize) { report("{path}:{token.line}:{token.column}: unmatched closing brace"); tokens.free(); out.free(); delimiters.free(); return 1; };
-            braces -= 1usize;
-            continuation = false;
-            if (indent > 0usize) { indent -= 1usize; };
-            ensure_newline(&mut out, false);
-            put_token(&mut out, source, token, indent, &mut continuation, style.indent_width);
-            if (next_exists && (token_is(source, next, "else") ||
-                (next.kind == 5u8 && next.line == token.line))) {
-                out.push(32u8);
-            } else if (next_exists && (token_is(source, next, ";") || token_is(source, next, ",") ||
-                                       token_is(source, next, ")") || token_is(source, next, "]"))) {
-            } else {
-                ensure_newline(&mut out, braces == 0usize);
-            };
-            i += 1usize;
-            continue;
-        };
-        if (token_is(source, token, "(")) {
-            if (i > 0usize) {
-                let prev = tokens.get(i - 1usize);
-                // Zov embeds the assertion expression verbatim in panic diagnostics.
-                let mut callee = i - 1usize;
-                while (callee > 0usize && tokens.get(callee).kind == 5u8) {
-                    callee -= 1usize;
-                };
-                if (token_is(source, tokens.get(callee), "assert")) {
-                    let mut end = i + 1usize;
-                    let mut depth: usize = 1usize;
-                    while (end < tokens.length) {
-                        let part = tokens.get(end);
-                        if (token_is(source, part, "(")) { depth += 1usize; };
-                        if (token_is(source, part, ")")) { depth -= 1usize; };
-                        if (depth == 0usize) { break; };
-                        end += 1usize;
-                    };
-                    if (end < tokens.length) {
-                        put_token(&mut out, source, token, indent, &mut continuation, style.indent_width);
-                        append_bytes(&mut out, source[token.end..tokens.get(end).end]);
-                        i = end + 1usize;
-                        continue;
-                    };
-                };
-                if ((layout[i] == 5u8 || control_word(source, prev) || token_is(source, prev, "fn") ||
-                     token_is(source, tokens.get(callee), "return")) &&
-                    out.length > 0usize && out.data![out.length - 1usize] != 32u8 &&
-                    out.data![out.length - 1usize] != 10u8) { out.push(32u8); };
-            };
-            put_token(&mut out, source, token, indent, &mut continuation, style.indent_width);
-            delimiters.push(40u8);
-            parens += 1usize;
-            i += 1usize;
-            continue;
-        };
-        if (token_is(source, token, ")")) {
-            if (!consume_closer(&mut delimiters, 41u8)) { report("{path}:{token.line}:{token.column}: mismatched closing delimiter"); tokens.free(); out.free(); delimiters.free(); return 1; };
-            if (parens == 0usize) { report("{path}:{token.line}:{token.column}: unmatched closing parenthesis"); tokens.free(); out.free(); delimiters.free(); return 1; };
-            continuation = false;
-            put_token(&mut out, source, token, indent, &mut continuation, style.indent_width);
-            parens -= 1usize;
-            i += 1usize;
-            continue;
-        };
-        if (token_is(source, token, "[")) { put_token(&mut out, source, token, indent, &mut continuation, style.indent_width); delimiters.push(91u8); brackets += 1usize; i += 1usize; continue; };
-        if (token_is(source, token, "]")) {
-            if (!consume_closer(&mut delimiters, 93u8)) { report("{path}:{token.line}:{token.column}: mismatched closing delimiter"); tokens.free(); out.free(); delimiters.free(); return 1; };
-            if (brackets == 0usize) { report("{path}:{token.line}:{token.column}: unmatched closing bracket"); tokens.free(); out.free(); delimiters.free(); return 1; };
-            continuation = false;
-            put_token(&mut out, source, token, indent, &mut continuation, style.indent_width); brackets -= 1usize; i += 1usize; continue;
-        };
-        if (token_is(source, token, ";")) {
-            put_token(&mut out, source, token, indent, &mut continuation, style.indent_width);
-            if (next_exists && next.kind == 5u8 && next.line == token.line) { out.push(32u8); }
-            else if (layout[i] == 6u8) { ensure_newline(&mut out, false); }
-            else if (braces > 0usize && parens == 0usize && brackets == 0usize) { ensure_newline(&mut out, false); }
-            else if (braces == 0usize) { ensure_newline(&mut out, true); }
-            else { out.push(32u8); };
-            i += 1usize;
-            continue;
-        };
-        if (token_is(source, token, ",")) {
-            put_token(&mut out, source, token, indent, &mut continuation, style.indent_width);
-            if (next_exists && next.kind == 5u8 && next.line == token.line) { out.push(32u8); }
-            else if (braces > 0usize && parens == 0usize && brackets == 0usize) { ensure_newline(&mut out, false); }
-            else if ((parens > 0usize || brackets > 0usize) && current_line_width(&mut out) >= style.line_width) {
-                ensure_newline(&mut out, false);
-                continuation = true;
-            } else { out.push(32u8); };
-            i += 1usize;
-            continue;
-        };
-        if (token_is(source, token, ":")) { put_token(&mut out, source, token, indent, &mut continuation, style.indent_width); out.push(32u8); i += 1usize; continue; };
-        if (token_is(source, token, ".") || token_is(source, token, "::")) { put_token(&mut out, source, token, indent, &mut continuation, style.indent_width); i += 1usize; continue; };
-        if (layout[i] == 3u8 || token_is(source, token, "..")) {
-            if (layout[i] == 3u8 && i > 0usize && is_word(&tokens, i - 1usize) &&
-                out.length > 0usize && out.data![out.length - 1usize] != 32u8) { out.push(32u8); };
-            put_token(&mut out, source, token, indent, &mut continuation, style.indent_width);
-            i += 1usize;
-            continue;
-        };
-        if (binary_op(source, token)) {
-            if (layout[i] == 2u8 && next_exists &&
-                current_line_width(&mut out) + (token.end - token.start) +
-                (next.end - next.start) + 2usize > style.line_width) {
-                ensure_newline(&mut out, false);
-                continuation = true;
-            };
-            if (out.length > 0usize && out.data![out.length - 1usize] != 32u8 &&
-                out.data![out.length - 1usize] != 10u8) { out.push(32u8); };
-            put_token(&mut out, source, token, indent, &mut continuation, style.indent_width);
-            out.push(32u8);
-            i += 1usize;
-            continue;
-        };
-        if (i > 0usize && is_word(&tokens, i - 1usize) &&
-            out.length > 0usize && out.data![out.length - 1usize] != 32u8 &&
-            out.data![out.length - 1usize] != 10u8) { out.push(32u8); };
-        if (i > 0usize) {
-            let prev = tokens.get(i - 1usize);
-            if (layout[i - 1usize] != 4u8 && (token_is(source, prev, ")") || token_is(source, prev, "]")) &&
-                (token.kind == 1u8 || token.kind == 2u8) &&
-                out.length > 0usize && out.data![out.length - 1usize] != 32u8 &&
-                out.data![out.length - 1usize] != 10u8) { out.push(32u8); };
-        };
-        put_token(&mut out, source, token, indent, &mut continuation, style.indent_width);
-        i += 1usize;
-    };
-    if (delimiters.length != 0usize || braces != 0usize || parens != 0usize || brackets != 0usize) {
+                if (!parser_parse_ex…11531 tokens truncated…usize) {
         let last = tokens.get(tokens.length - 1usize);
         report("{path}:{last.line}:{last.column}: unclosed delimiter");
         tokens.free();
@@ -1456,7 +638,7 @@ fn write_atomic(path: str, contents: str, mode: u32) bool = {
     return renamed;
 };
 
-fn process_file(path: str, check: bool, diff: bool, style: Style) i32 = {
+fn process_file(path: str, check: bool, diff: bool, style: Style, compiler: str) i32 = {
     if (is_symlink(path)) {
         report("zovfmt: skipping symbolic link {path}");
         return 0;
@@ -1472,7 +654,7 @@ fn process_file(path: str, check: bool, diff: bool, style: Style) i32 = {
         case let s: String => s,
         case _ => { report("zovfmt: cannot read {path}"); return 2; },
     };
-    let formatted_result = format_source(original.view(), path, style);
+    let formatted_result = format_source(original.view(), path, style, compiler);
     let mut formatted: String = match (formatted_result) {
         case let s: String => s,
         case _ => { original.free(); return 2; },
@@ -1513,16 +695,16 @@ fn copy_c_name(pointer: *u8, length: usize) String = {
     return String::fromowned(buffer, length, length + 1usize);
 };
 
-fn process_path(path: str, check: bool, diff: bool, style: Style) i32 = {
+fn process_path(path: str, check: bool, diff: bool, style: Style, compiler: str) i32 = {
     if (is_symlink(path)) {
         report("zovfmt: skipping symbolic link {path}");
         return 0;
     };
-    if (fs::isdir(path)) { return process_directory(path, check, diff, style); };
-    return process_file(path, check, diff, style);
+    if (fs::isdir(path)) { return process_directory(path, check, diff, style, compiler); };
+    return process_file(path, check, diff, style, compiler);
 };
 
-fn process_directory(path: str, check: bool, diff: bool, style: Style) i32 = {
+fn process_directory(path: str, check: bool, diff: bool, style: Style, compiler: str) i32 = {
     let c_path: String = path + "\0";
     let raw: nullable *d::DIR = d::opendir(c_path.view().data as *void);
     c_path.free();
@@ -1543,10 +725,10 @@ fn process_directory(path: str, check: bool, diff: bool, style: Style) i32 = {
         if (name.view() == "." || name.view() == "..") { name.free(); continue; };
         let child: String = path_join(path, name.view());
         if (fs::isdir(child.view())) {
-            let rc = process_path(child.view(), check, diff, style);
+            let rc = process_path(child.view(), check, diff, style, compiler);
             if (rc > status) { status = rc; };
         } else if (has_zov_extension(name.view())) {
-            let rc = process_path(child.view(), check, diff, style);
+            let rc = process_path(child.view(), check, diff, style, compiler);
             if (rc > status) { status = rc; };
         };
         child.free();
@@ -1684,6 +866,8 @@ export fn main() i32 = {
     let mut check: bool = false;
     let mut diff: bool = false;
     let mut stdin_filepath: str = "<stdin>";
+    let mut compiler: str = "zov";
+    match (env::get("ZOV")) { case let value: str => { compiler = value; }, case _ => {}, };
     let mut stdin_named = false;
     let mut config_path: str = "zovfmt.toml";
     let mut explicit_config = false;
@@ -1708,6 +892,9 @@ export fn main() i32 = {
             check = true;
         } else if (arg == "--diff") {
             diff = true;
+        } else if (arg == "--compiler") {
+            if (i + 1usize >= argc) { report("zovfmt: --compiler requires a path"); return 2; };
+            i += 1usize; compiler = env::argat(i);
         } else if (arg == "--stdin-filepath") {
             if (i + 1usize >= argc) {
                 report("zovfmt: --stdin-filepath requires a path");
@@ -1751,7 +938,7 @@ export fn main() i32 = {
             case let s: String => s,
             case _ => { report("{stdin_filepath}: cannot read stdin"); return 2; },
         };
-        let result = format_source(input.view(), stdin_filepath, style);
+        let result = format_source(input.view(), stdin_filepath, style, compiler);
         let output: String = match (result) {
             case let s: String => s,
             case _ => { input.free(); return 2; },
@@ -1776,15 +963,15 @@ export fn main() i32 = {
     if (root.len() != 0usize) { root_path = root.view(); };
     let scope: String = config_path[0..prefix_end] + root_path;
     defer scope.free();
-    if (paths.length == 0usize) { return process_path(scope.view(), check, diff, style); };
+    if (paths.length == 0usize) { return process_path(scope.view(), check, diff, style, compiler); };
     let mut status: i32 = 0;
     for (let index in 0..paths.length) {
         let path = paths.get(index);
         let mut rc: i32 = 0;
         if (path == "." || path == "./" || path == ".\\") {
-            rc = process_path(scope.view(), check, diff, style);
+            rc = process_path(scope.view(), check, diff, style, compiler);
         } else {
-            rc = process_path(path, check, diff, style);
+            rc = process_path(path, check, diff, style, compiler);
         };
         if (rc > status) { status = rc; };
     };
