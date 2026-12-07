@@ -1095,30 +1095,41 @@ fn decimal_field(value: str, parsed: &mut usize) bool = {
     return true;
 };
 
-fn syntax_view_matches(source: str, path: str, tokens: &vec::Vec[Token], compiler: str) bool = {
-    let input_result = make_temp_path("zovfmt-input-");
-    let mut input_path: String = match (input_result) {
-        case let value: String => value,
-        case _ => { report("zovfmt: cannot create compiler input for {path}"); return false; },
+fn syntax_view_matches(source: str, path: str, source_file: str,
+                       tokens: &vec::Vec[Token], compiler: str) bool = {
+    let mut temporary_input = false;
+    let mut input_path: String;
+    if (source_file == "") {
+        let input_result = make_temp_path("zovfmt-input-");
+        input_path = match (input_result) {
+            case let value: String => value,
+            case _ => { report("zovfmt: cannot create compiler input for {path}"); return false; },
+        };
+        temporary_input = true;
+    } else {
+        input_path = "" + source_file;
     };
     let output_result = make_temp_path("zovfmt-syntax-");
     let mut output_path: String = match (output_result) {
         case let value: String => value,
         case _ => {
-            fs::remove(input_path.view()); input_path.free();
+            if (temporary_input) { fs::remove(input_path.view()); };
+            input_path.free();
             report("zovfmt: cannot create compiler syntax report for {path}");
             return false;
         },
     };
-    let input_c = input_path + "\0";
-    let write_status = zdir::zovfmt_write_bytes(input_c.view().data as *void,
-                                                 source.data as *void, source.len);
-    input_c.free();
-    if (write_status != 0) {
-        fs::remove(input_path.view()); fs::remove(output_path.view());
-        input_path.free(); output_path.free();
-        report("zovfmt: cannot write compiler input for {path}");
-        return false;
+    if (temporary_input) {
+        let input_c = input_path + "\0";
+        let write_status = zdir::zovfmt_write_bytes(input_c.view().data as *void,
+                                                     source.data as *void, source.len);
+        input_c.free();
+        if (write_status != 0) {
+            fs::remove(input_path.view()); fs::remove(output_path.view());
+            input_path.free(); output_path.free();
+            report("zovfmt: cannot write compiler input for {path}");
+            return false;
+        };
     };
     let mut args = vec::new[str]();
     defer args.free();
@@ -1128,13 +1139,15 @@ fn syntax_view_matches(source: str, path: str, tokens: &vec::Vec[Token], compile
     let exit_code = match (run_result) {
         case let code: i32 => code,
         case _ => {
-            fs::remove(input_path.view()); fs::remove(output_path.view());
+            if (temporary_input) { fs::remove(input_path.view()); };
+            fs::remove(output_path.view());
             input_path.free(); output_path.free();
             report("zovfmt: could not start compiler {compiler}");
             return false;
         },
     };
-    fs::remove(input_path.view()); input_path.free();
+    if (temporary_input) { fs::remove(input_path.view()); };
+    input_path.free();
     if (exit_code != 0i32) {
         fs::remove(output_path.view()); output_path.free();
         report("zovfmt: compiler process failed for {path} with status {exit_code}");
@@ -1198,7 +1211,8 @@ fn syntax_view_matches(source: str, path: str, tokens: &vec::Vec[Token], compile
     return valid;
 };
 
-fn format_source(source: str, path: str, style: Style, compiler: str) (String | i32) = {
+fn format_source(source: str, path: str, style: Style, compiler: str,
+                 source_file: str) (String | i32) = {
     let mut tokens = vec::new[Token]();
     let mut out = vec::new[u8]();
     let mut delimiters = vec::new[u8]();
@@ -1208,7 +1222,7 @@ fn format_source(source: str, path: str, style: Style, compiler: str) (String | 
         delimiters.free();
         return 1;
     };
-    if (!syntax_view_matches(source, path, &tokens, compiler)) {
+    if (!syntax_view_matches(source, path, source_file, &tokens, compiler)) {
         tokens.free(); out.free(); delimiters.free(); return 1;
     };
     let layout = mem::alloc[u8](tokens.length + 1usize);
@@ -1607,7 +1621,7 @@ fn process_file(path: str, check: bool, diff: bool, style: Style, compiler: str)
         case let s: String => s,
         case _ => { report("zovfmt: cannot read {path}"); return 2; },
     };
-    let formatted_result = format_source(original.view(), path, style, compiler);
+    let formatted_result = format_source(original.view(), path, style, compiler, path);
     let mut formatted: String = match (formatted_result) {
         case let s: String => s,
         case _ => { original.free(); return 2; },
@@ -1891,7 +1905,7 @@ export fn main() i32 = {
             case let s: String => s,
             case _ => { report("{stdin_filepath}: cannot read stdin"); return 2; },
         };
-        let result = format_source(input.view(), stdin_filepath, style, compiler);
+        let result = format_source(input.view(), stdin_filepath, style, compiler, "");
         let output: String = match (result) {
             case let s: String => s,
             case _ => { input.free(); return 2; },
