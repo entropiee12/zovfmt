@@ -19,4 +19,4 @@ With this repository cloned beside `zov`, run `cd ../zov && python3 ./pr_ready.p
 GitHub pre-fills this checklist when opening a pull request on the website.
 ## GitHub releases
 
-Format contributor thanks as a simple list of GitHub usernames, for example: `Thanks to @entropiee1, @entropiee2, and @entropiee3.` Do not describe what each contributor did in the thanks list.
+Use this order for each GitHub release description: link to the full version changelog in `entropiee12/zov-docs` first; list the included commits next, each as a shortened linked hash and commit subject only; finish with a `Thanks` list of contributor GitHub usernames only. Do not describe individual contributions or repeat the changelog. Keep the full release breakdown in the documentation changelog.
