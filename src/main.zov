@@ -1359,6 +1359,41 @@ fn print_diff_line(prefix: str, source: str, line: SourceLine) void = {
     };
 };
 
+fn print_diff_header(prefix: str, path: str) void = {
+    io::print(prefix);
+    let mut quote = false;
+    for (let i in 0..path.len) {
+        let byte = path.data[i];
+        if (byte <= 32u8 || byte == 34u8 || byte == 92u8 || byte == 127u8) {
+            quote = true;
+        };
+    };
+    if (!quote) {
+        io::println(path);
+        return;
+    };
+    io::print("\"");
+    for (let i in 0..path.len) {
+        let byte = path.data[i];
+        if (byte == 34u8 || byte == 92u8) {
+            io::print("\\");
+            io::print(path[i..i + 1usize]);
+        } else if (byte < 32u8 || byte == 127u8) {
+            let digits: str = "01234567";
+            let high = (byte / 64u8) as usize;
+            let middle = ((byte / 8u8) % 8u8) as usize;
+            let low = (byte % 8u8) as usize;
+            io::print("\\");
+            io::print(digits[high..high + 1usize]);
+            io::print(digits[middle..middle + 1usize]);
+            io::print(digits[low..low + 1usize]);
+        } else {
+            io::print(path[i..i + 1usize]);
+        };
+    };
+    io::println("\"");
+};
+
 fn emit_diff(path: str, before: str, after: str) void = {
     let mut old_lines = vec::new[SourceLine]();
     let mut new_lines = vec::new[SourceLine]();
@@ -1391,8 +1426,8 @@ fn emit_diff(path: str, before: str, after: str) void = {
     let mut new_start = new_context_start + 1usize;
     if (new_count == 0usize) { new_start = new_context_start; };
 
-    io::println("--- {path}");
-    io::println("+++ {path} (formatted)");
+    print_diff_header("--- ", path);
+    print_diff_header("+++ ", path);
     io::println("@@ -{old_start},{old_count} +{new_start},{new_count} @@");
     for (let i in old_context_start..prefix) {
         print_diff_line(" ", before, old_lines.get(i));
@@ -1420,6 +1455,21 @@ fn is_symlink(path: str) bool = {
     let c_path: String = path[0..end] + "\0";
     defer c_path.free();
     return zdir::zovfmt_is_link(c_path.view().data as *void) != 0;
+};
+
+fn process_input_path(path: str, check: bool, diff: bool, style: Style) i32 = {
+    // Check prefixes before opening the source. Recursive calls already
+    // check each directory entry before descending into it.
+    for (let end in 1usize..path.len) {
+        if (zdir::zovfmt_path_separator(path.data[end] as i32) != 0 && zdir::zovfmt_path_separator(path.data[end
+            - 1usize] as i32) == 0) {
+            if (is_symlink(path[0..end])) {
+                report("zovfmt: skipping path through symbolic link {path}");
+                return 0;
+            };
+        };
+    };
+    return process_path(path, check, diff, style);
 };
 
 fn write_atomic(path: str, contents: str, mode: u32) bool = {
@@ -1776,15 +1826,15 @@ export fn main() i32 = {
     if (root.len() != 0usize) { root_path = root.view(); };
     let scope: String = config_path[0..prefix_end] + root_path;
     defer scope.free();
-    if (paths.length == 0usize) { return process_path(scope.view(), check, diff, style); };
+    if (paths.length == 0usize) { return process_input_path(scope.view(), check, diff, style); };
     let mut status: i32 = 0;
     for (let index in 0..paths.length) {
         let path = paths.get(index);
         let mut rc: i32 = 0;
         if (path == "." || path == "./" || path == ".\\") {
-            rc = process_path(scope.view(), check, diff, style);
+            rc = process_input_path(scope.view(), check, diff, style);
         } else {
-            rc = process_path(path, check, diff, style);
+            rc = process_input_path(path, check, diff, style);
         };
         if (rc > status) { status = rc; };
     };

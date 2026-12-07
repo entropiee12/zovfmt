@@ -14,10 +14,10 @@ source = b"fn example()i32={return(1+2);};\n"
 expected = b"fn example() i32 = {\n  return (1 + 2);\n};\n"
 
 with TemporaryDirectory(prefix="zovfmt smoke ") as scratch:
-    project = Path(scratch)
+    project = Path(scratch).resolve()
     scope = project / "lib" / "std"
     scope.mkdir(parents=True)
-    candidate = scope / "examples.zov"
+    candidate = scope / "examples with spaces.zov"
     candidate.write_bytes(source)
     outside = project / "outside.zov"
     outside.write_bytes(source)
@@ -36,7 +36,9 @@ with TemporaryDirectory(prefix="zovfmt smoke ") as scratch:
     assert run("--version").strip() == f"zovfmt {version}".encode()
     assert run(data=source) == expected
     run("--check", ".", status=1)
-    assert b"+  return (1 + 2);" in run("--diff", ".", status=1)
+    diff = run("--diff", ".", status=1)
+    assert b'+++ "lib/std/examples with spaces.zov"' in diff
+    assert b"+  return (1 + 2);" in diff
     assert candidate.read_bytes() == source
     old_inode = project / "original.zov"
     os.link(candidate, old_inode)
