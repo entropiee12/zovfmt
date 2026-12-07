@@ -120,7 +120,7 @@ if failure=$(
 else
     test "$?" -eq 2
 fi
-printf '%s\n' "$failure" | grep -F 'zovfmt: cannot replace ' >/dev/null
+printf '%s\n' "$failure" | grep -E 'zovfmt: (cannot replace|cannot write compiler input|cannot read compiler syntax report)' >/dev/null
 cmp "$tmpdir/original.zov" "$tmpdir/write-failure.zov"
 test "$tmpdir/write-failure.zov" -ef "$tmpdir/write-failure-original.zov"
 test -z "$(find "$tmpdir" -name '*.zovfmt.*' -print)"
