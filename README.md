@@ -6,7 +6,7 @@ Early-stage source formatter, written in [Zov](https://github.com/entropiee12/zo
 
 Download the archive for your system from [Releases](https://github.com/entropiee12/zovfmt/releases)
 and verify it against `SHA256SUMS`. Extract it and put the archive's `bin`
-directory on your `PATH`. The binary is standalone.
+directory on your `PATH`. The formatter also needs a Zov compiler with the v3 syntax view available; set `ZOV` or pass `--compiler PATH`.
 
 | System | Archive suffix |
 | --- | --- |
@@ -47,6 +47,7 @@ make ZOV=/path/to/zov
 ./zovfmt file.zov
 ./zovfmt --check file.zov
 ./zovfmt --diff file.zov
+./zovfmt --compiler /path/to/zov file.zov
 cat file.zov | ./zovfmt
 cat file.zov | ./zovfmt --stdin-filepath file.zov
 ```
@@ -57,8 +58,9 @@ cat file.zov | ./zovfmt --stdin-filepath file.zov
 | Directory | Recurse into directories and select `.zov` files. Skip symlinks. |
 | No path or `.` | Format the configured root. With no path, piped or redirected input is formatted to stdout. |
 | `--check` / `--diff` | Read-only. Diff goes to stdout, and diagnostics go to stderr. |
+| `--compiler PATH` | Select the compiler used to validate syntax and compare token spans. Defaults to `ZOV` or `zov` on `PATH`. |
 
-The formatter targets 100 columns and preserves token spelling, comments, C header paths, and assertion text. The compiler handles semantic validation.
+The formatter targets 100 columns and preserves token spelling, comments, C header paths, and assertion text. Before formatting, it asks the compiler to parse the source and compares compiler token spans with its comment-preserving lexer. The formatter still owns layout; the compiler owns syntax acceptance.
 
 ## Project configuration
 

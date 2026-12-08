@@ -1,7 +1,7 @@
 # Formatter grammar coverage
 
 Audited for [ENT-5](https://linear.app/entropiee/issue/ENT-5/finish-zovfmt-compatibility-and-safety-gates)
-against Zov `a9965c5beb405bd4e371639c642a05964ca2fd71`, the compiler
+against Zov `33910aa15482abe3a6c57a1998217dbf27c57b74`, the compiler
 revision in the formatter's CI workflow. The compiler's lexer and parser
 define the syntax. The table maps grammar families to representative
 fixtures, without treating one fixture as coverage of every production.

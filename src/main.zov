@@ -2,6 +2,7 @@ use std::env as env;
 use std::fs as fs;
 use std::io as io;
 use std::mem as mem;
+use std::proc as proc;
 use std::vec as vec;
 use std::str as text;
 use std::strsplit as split;
@@ -1066,7 +1067,172 @@ fn token_stream_matches(before: str, before_tokens: &vec::Vec[Token],
     return true;
 };
 
-fn format_source(source: str, path: str, style: Style) (String | i32) = {
+fn make_temp_path(prefix: str) (String | i32) = {
+    let buffer = mem::alloc[u8](4096usize);
+    let fd = zdir::zovfmt_tempfile(buffer as *void, 4096usize, prefix);
+    if (fd < 0) { mem::freeptr[u8](buffer); return 1; };
+    zdir::zovfmt_close(fd);
+    let mut length = 0usize;
+    while (length < 4096usize && buffer[length] != 0u8) { length += 1usize; };
+    if (length == 0usize || length >= 4096usize) {
+        zdir::zovfmt_unlink(buffer as *void);
+        mem::freeptr[u8](buffer);
+        return 1;
+    };
+    return String::fromowned(buffer, length, 4096usize);
+};
+
+fn decimal_field(value: str, parsed: &mut usize) bool = {
+    if (value.len == 0usize || value.len > 7usize) { return false; };
+    let mut number = 0usize;
+    for (let i in 0..value.len) {
+        let ch = value.data[i];
+        if (ch < 48u8 || ch > 57u8) { return false; };
+        number = number * 10usize + (ch - 48u8) as usize;
+        if (number > 4194304usize) { return false; };
+    };
+    *parsed = number;
+    return true;
+};
+
+fn syntax_view_matches(source: str, path: str, source_file: str,
+                       tokens: &vec::Vec[Token], compiler: str) bool = {
+    let mut temporary_input = false;
+    let mut input_path: String;
+    if (source_file == "") {
+        let input_result = make_temp_path("zovfmt-input-");
+        input_path = match (input_result) {
+            case let value: String => value,
+            case _ => { report("zovfmt: cannot create compiler input for {path}"); return false; },
+        };
+        temporary_input = true;
+    } else {
+        input_path = "" + source_file;
+    };
+    let output_result = make_temp_path("zovfmt-syntax-");
+    let mut output_path: String = match (output_result) {
+        case let value: String => value,
+        case _ => {
+            if (temporary_input) { fs::remove(input_path.view()); };
+            input_path.free();
+            report("zovfmt: cannot create compiler syntax report for {path}");
+            return false;
+        },
+    };
+    if (temporary_input) {
+        let input_c = input_path + "\0";
+        let write_status = zdir::zovfmt_write_bytes(input_c.view().data as *void,
+                                                     source.data as *void, source.len);
+        input_c.free();
+        if (write_status != 0) {
+            fs::remove(input_path.view()); fs::remove(output_path.view());
+            input_path.free(); output_path.free();
+            report("zovfmt: cannot write compiler input for {path}");
+            return false;
+        };
+    };
+    let mut args = vec::new[str]();
+    defer args.free();
+    args.push("syntax"); args.push("--view-v3"); args.push("--input");
+    args.push(input_path.view()); args.push("--output"); args.push(output_path.view());
+    let run_result = proc::run(compiler, args.asslice());
+    let exit_code = match (run_result) {
+        case let code: i32 => code,
+        case _ => {
+            if (temporary_input) { fs::remove(input_path.view()); };
+            fs::remove(output_path.view());
+            input_path.free(); output_path.free();
+            report("zovfmt: could not start compiler {compiler}");
+            return false;
+        },
+    };
+    if (temporary_input) { fs::remove(input_path.view()); };
+    input_path.free();
+    if (exit_code != 0i32) {
+        fs::remove(output_path.view()); output_path.free();
+        report("zovfmt: compiler process failed for {path} with status {exit_code}");
+        return false;
+    };
+    let result = fs::readstr(output_path.view());
+    fs::remove(output_path.view()); output_path.free();
+    let output: String = match (result) {
+        case let value: String => value,
+        case _ => { report("zovfmt: cannot read compiler syntax report for {path}"); return false; },
+    };
+    defer output.free();
+    let lines = split::lines(output.view());
+    defer lines.free();
+    if (lines.length < 2usize || lines.get(0usize) != "ZOV-SYNTAX 3") {
+        report("zovfmt: unsupported compiler syntax protocol for {path}");
+        return false;
+    };
+    let mut token_index = 0usize;
+    let mut terminal = false;
+    let mut valid = true;
+    let mut error_count = 0usize;
+    for (let line_index in 1usize..lines.length) {
+        let record = lines.get(line_index);
+        if (terminal) {
+            if (record.len != 0usize) { valid = false; };
+            continue;
+        };
+        if (text::startswith(record, "E ")) {
+            let fields = split::splitbyte(record, 32u8);
+            let mut start = 0usize; let mut end = 0usize;
+            if (fields.length != 5usize ||
+                !decimal_field(fields.get(1usize), &mut start) ||
+                !decimal_field(fields.get(2usize), &mut end) ||
+                start > end || end > source.len || fields.get(3usize).len == 0usize) {
+                fields.free(); valid = false; break;
+            };
+            error_count += 1usize;
+            valid = false;
+            fields.free();
+            continue;
+        };
+        let fields = split::splitbyte(record, 32u8);
+        if (fields.length == 0usize) { fields.free(); valid = false; break; };
+        let tag = fields.get(0usize);
+        if (tag == "END" && fields.length == 2usize) {
+            let mut reported_errors = 0usize;
+            if (!decimal_field(fields.get(1usize), &mut reported_errors) ||
+                reported_errors != error_count || reported_errors != 0usize) {
+                valid = false;
+            };
+            terminal = true;
+        } else if (tag == "T" && fields.length == 3usize) {
+            let mut start = 0usize; let mut end = 0usize;
+            if (!decimal_field(fields.get(1usize), &mut start) ||
+                !decimal_field(fields.get(2usize), &mut end) || start >= end || end > source.len) {
+                fields.free(); valid = false; break;
+            };
+            while (token_index < tokens.length && tokens.get(token_index).kind == 5u8) {
+                token_index += 1usize;
+            };
+            if (token_index >= tokens.length) {
+                fields.free(); valid = false; break;
+            };
+            let token = tokens.get(token_index);
+            if (token.start != start || token.end != end) {
+                fields.free(); valid = false; break;
+            };
+            token_index += 1usize;
+        } else if (!((tag == "S" && fields.length == 5usize) ||
+                     (tag == "B" && fields.length == 4usize) ||
+                     (tag == "I" && fields.length == 6usize) ||
+                     (tag == "D" && fields.length == 6usize))) {
+            fields.free(); valid = false; break;
+        };
+        fields.free();
+    };
+    while (token_index < tokens.length && tokens.get(token_index).kind == 5u8) { token_index += 1usize; };
+    if (!terminal || token_index != tokens.length) { valid = false; };
+    if (!valid) { report("zovfmt: compiler syntax view disagrees with local lexer or rejected {path}"); };
+    return valid;
+};
+
+fn format_source(source: str, path: str, style: Style, compiler: str,
+                 source_file: str) (String | i32) = {
     let mut tokens = vec::new[Token]();
     let mut out = vec::new[u8]();
     let mut delimiters = vec::new[u8]();
@@ -1075,6 +1241,9 @@ fn format_source(source: str, path: str, style: Style) (String | i32) = {
         out.free();
         delimiters.free();
         return 1;
+    };
+    if (!syntax_view_matches(source, path, source_file, &tokens, compiler)) {
+        tokens.free(); out.free(); delimiters.free(); return 1;
     };
     let layout = mem::alloc[u8](tokens.length + 1usize);
     defer mem::freeptr[u8](layout);
@@ -1456,7 +1625,7 @@ fn write_atomic(path: str, contents: str, mode: u32) bool = {
     return renamed;
 };
 
-fn process_file(path: str, check: bool, diff: bool, style: Style) i32 = {
+fn process_file(path: str, check: bool, diff: bool, style: Style, compiler: str) i32 = {
     if (is_symlink(path)) {
         report("zovfmt: skipping symbolic link {path}");
         return 0;
@@ -1472,7 +1641,7 @@ fn process_file(path: str, check: bool, diff: bool, style: Style) i32 = {
         case let s: String => s,
         case _ => { report("zovfmt: cannot read {path}"); return 2; },
     };
-    let formatted_result = format_source(original.view(), path, style);
+    let formatted_result = format_source(original.view(), path, style, compiler, path);
     let mut formatted: String = match (formatted_result) {
         case let s: String => s,
         case _ => { original.free(); return 2; },
@@ -1513,16 +1682,16 @@ fn copy_c_name(pointer: *u8, length: usize) String = {
     return String::fromowned(buffer, length, length + 1usize);
 };
 
-fn process_path(path: str, check: bool, diff: bool, style: Style) i32 = {
+fn process_path(path: str, check: bool, diff: bool, style: Style, compiler: str) i32 = {
     if (is_symlink(path)) {
         report("zovfmt: skipping symbolic link {path}");
         return 0;
     };
-    if (fs::isdir(path)) { return process_directory(path, check, diff, style); };
-    return process_file(path, check, diff, style);
+    if (fs::isdir(path)) { return process_directory(path, check, diff, style, compiler); };
+    return process_file(path, check, diff, style, compiler);
 };
 
-fn process_directory(path: str, check: bool, diff: bool, style: Style) i32 = {
+fn process_directory(path: str, check: bool, diff: bool, style: Style, compiler: str) i32 = {
     let c_path: String = path + "\0";
     let raw: nullable *d::DIR = d::opendir(c_path.view().data as *void);
     c_path.free();
@@ -1543,10 +1712,10 @@ fn process_directory(path: str, check: bool, diff: bool, style: Style) i32 = {
         if (name.view() == "." || name.view() == "..") { name.free(); continue; };
         let child: String = path_join(path, name.view());
         if (fs::isdir(child.view())) {
-            let rc = process_path(child.view(), check, diff, style);
+            let rc = process_path(child.view(), check, diff, style, compiler);
             if (rc > status) { status = rc; };
         } else if (has_zov_extension(name.view())) {
-            let rc = process_path(child.view(), check, diff, style);
+            let rc = process_path(child.view(), check, diff, style, compiler);
             if (rc > status) { status = rc; };
         };
         child.free();
@@ -1684,6 +1853,8 @@ export fn main() i32 = {
     let mut check: bool = false;
     let mut diff: bool = false;
     let mut stdin_filepath: str = "<stdin>";
+    let mut compiler: str = "zov";
+    match (env::get("ZOV")) { case let value: str => { compiler = value; }, case _ => {}, };
     let mut stdin_named = false;
     let mut config_path: str = "zovfmt.toml";
     let mut explicit_config = false;
@@ -1708,6 +1879,9 @@ export fn main() i32 = {
             check = true;
         } else if (arg == "--diff") {
             diff = true;
+        } else if (arg == "--compiler") {
+            if (i + 1usize >= argc) { report("zovfmt: --compiler requires a path"); return 2; };
+            i += 1usize; compiler = env::argat(i);
         } else if (arg == "--stdin-filepath") {
             if (i + 1usize >= argc) {
                 report("zovfmt: --stdin-filepath requires a path");
@@ -1751,7 +1925,7 @@ export fn main() i32 = {
             case let s: String => s,
             case _ => { report("{stdin_filepath}: cannot read stdin"); return 2; },
         };
-        let result = format_source(input.view(), stdin_filepath, style);
+        let result = format_source(input.view(), stdin_filepath, style, compiler, "");
         let output: String = match (result) {
             case let s: String => s,
             case _ => { input.free(); return 2; },
@@ -1776,15 +1950,15 @@ export fn main() i32 = {
     if (root.len() != 0usize) { root_path = root.view(); };
     let scope: String = config_path[0..prefix_end] + root_path;
     defer scope.free();
-    if (paths.length == 0usize) { return process_path(scope.view(), check, diff, style); };
+    if (paths.length == 0usize) { return process_path(scope.view(), check, diff, style, compiler); };
     let mut status: i32 = 0;
     for (let index in 0..paths.length) {
         let path = paths.get(index);
         let mut rc: i32 = 0;
         if (path == "." || path == "./" || path == ".\\") {
-            rc = process_path(scope.view(), check, diff, style);
+            rc = process_path(scope.view(), check, diff, style, compiler);
         } else {
-            rc = process_path(path, check, diff, style);
+            rc = process_path(path, check, diff, style, compiler);
         };
         if (rc > status) { status = rc; };
     };

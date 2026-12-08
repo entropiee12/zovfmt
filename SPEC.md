@@ -91,9 +91,12 @@ zovfmt [OPTIONS] [PATH ...]
 - `--diff`: print unified diffs; do not write; exit 1 if any file differs.
 - `--stdin-filepath PATH`: provide a filename for stdin diagnostics and explicitly select stdin.
 - `--config PATH`: load an explicit config file.
+- `--compiler PATH`: select the Zov compiler used for syntax validation. If omitted, use `ZOV`, then `zov` on `PATH`.
 - `--version` and `--help`.
 
-Exit statuses: 0 for success/no changes, 1 for check or diff finding changes, and 2 for usage, configuration, parse, read, or write errors. Process all requested files where safe, report every failure, and return 2 if any file fails.
+The compiler validates each input and its token spans are compared with the formatter lexer before formatting. A compiler with `zov syntax --view-v2` is required at runtime.
+
+Exit statuses: 0 for success/no changes, 1 for check or diff finding changes, and 2 for usage, configuration, parse, read, compiler, or write errors. Process all requested files where safe, report every failure, and return 2 if any file fails.
 
 Load `zovfmt.toml` from the current directory, or use `--config PATH`.
 The supported top-level keys are `root` (a relative quoted path without
