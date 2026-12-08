@@ -1133,7 +1133,7 @@ fn syntax_view_matches(source: str, path: str, source_file: str,
     };
     let mut args = vec::new[str]();
     defer args.free();
-    args.push("syntax"); args.push("--view-v2"); args.push("--input");
+    args.push("syntax"); args.push("--view-v3"); args.push("--input");
     args.push(input_path.view()); args.push("--output"); args.push(output_path.view());
     let run_result = proc::run(compiler, args.asslice());
     let exit_code = match (run_result) {
@@ -1162,25 +1162,45 @@ fn syntax_view_matches(source: str, path: str, source_file: str,
     defer output.free();
     let lines = split::lines(output.view());
     defer lines.free();
-    if (lines.length < 2usize || lines.get(0usize) != "ZOV-SYNTAX 2") {
+    if (lines.length < 2usize || lines.get(0usize) != "ZOV-SYNTAX 3") {
         report("zovfmt: unsupported compiler syntax protocol for {path}");
         return false;
     };
     let mut token_index = 0usize;
     let mut terminal = false;
     let mut valid = true;
+    let mut error_count = 0usize;
     for (let line_index in 1usize..lines.length) {
         let record = lines.get(line_index);
         if (terminal) {
             if (record.len != 0usize) { valid = false; };
             continue;
         };
-        if (record == "OK") { terminal = true; continue; };
-        if (text::startswith(record, "E ")) { valid = false; break; };
+        if (text::startswith(record, "E ")) {
+            let fields = split::splitbyte(record, 32u8);
+            let mut start = 0usize; let mut end = 0usize;
+            if (fields.length != 5usize ||
+                !decimal_field(fields.get(1usize), &mut start) ||
+                !decimal_field(fields.get(2usize), &mut end) ||
+                start > end || end > source.len || fields.get(3usize).len == 0usize) {
+                fields.free(); valid = false; break;
+            };
+            error_count += 1usize;
+            valid = false;
+            fields.free();
+            continue;
+        };
         let fields = split::splitbyte(record, 32u8);
         if (fields.length == 0usize) { fields.free(); valid = false; break; };
         let tag = fields.get(0usize);
-        if (tag == "T" && fields.length == 3usize) {
+        if (tag == "END" && fields.length == 2usize) {
+            let mut reported_errors = 0usize;
+            if (!decimal_field(fields.get(1usize), &mut reported_errors) ||
+                reported_errors != error_count || reported_errors != 0usize) {
+                valid = false;
+            };
+            terminal = true;
+        } else if (tag == "T" && fields.length == 3usize) {
             let mut start = 0usize; let mut end = 0usize;
             if (!decimal_field(fields.get(1usize), &mut start) ||
                 !decimal_field(fields.get(2usize), &mut end) || start >= end || end > source.len) {

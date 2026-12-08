@@ -6,7 +6,7 @@ Early-stage source formatter, written in [Zov](https://github.com/entropiee12/zo
 
 Download the archive for your system from [Releases](https://github.com/entropiee12/zovfmt/releases)
 and verify it against `SHA256SUMS`. Extract it and put the archive's `bin`
-directory on your `PATH`. The formatter also needs a Zov compiler with the v2 syntax view available; set `ZOV` or pass `--compiler PATH`.
+directory on your `PATH`. The formatter also needs a Zov compiler with the v3 syntax view available; set `ZOV` or pass `--compiler PATH`.
 
 | System | Archive suffix |
 | --- | --- |

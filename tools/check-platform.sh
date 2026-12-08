@@ -45,7 +45,7 @@ for index, start in enumerate(starts):
     end = starts[index + 1].start() if index + 1 < len(starts) else len(fixture)
     source = scratch / f"syntax input {index + 1}.zov"
     source.write_text(fixture[:end], encoding="utf-8")
-    for version in ("--view-v1", "--view-v2"):
+    for version in ("--view-v1", "--view-v2", "--view-v3"):
         report = scratch / f"syntax report {index + 1} {version[-1]}.txt"
         result = subprocess.run(
             [compiler, "syntax", version, "--input", source, "--output", report],
@@ -88,10 +88,15 @@ for index, start in enumerate(starts):
                 f"(status {result.returncode}): {result.stderr.strip()}"
             )
         records = report.read_text(encoding="utf-8").splitlines()
-        expected = "ZOV-SYNTAX 1" if version == "--view-v1" else "ZOV-SYNTAX 2"
-        if not records or records[0] != expected or records[-1] != "OK":
+        if version == "--view-v1":
+            expected, terminal = "ZOV-SYNTAX 1", "OK"
+        elif version == "--view-v2":
+            expected, terminal = "ZOV-SYNTAX 2", "OK"
+        else:
+            expected, terminal = "ZOV-SYNTAX 3", "END 0"
+        if not records or records[0] != expected or records[-1] != terminal:
             sys.exit(f"{version} produced an incomplete report at prefix {index + 1}")
-    print(f"syntax v1/v2 prefix {index + 1} passed", flush=True)
+    print(f"syntax v1/v2/v3 prefix {index + 1} passed", flush=True)
 PYCODE
 "$python" tests/platform_smoke.py "$formatter"
 
@@ -105,7 +110,7 @@ fi
 mkdir -p dist "$scratch/stage/bin" "$scratch/stage/share/licenses/zovfmt" "$scratch/unpacked"
 cp "$formatter" "$scratch/stage/bin/zovfmt$suffix"
 cp LICENSE "$scratch/stage/share/licenses/zovfmt/LICENSE"
-tar -czf "dist/zovfmt-$target.tar.gz" -C "$scratch/stage" bin share
-tar -xzf "dist/zovfmt-$target.tar.gz" -C "$scratch/unpacked"
+tar -czf "dist/zovfmt-${target}.tar.gz" -C "$scratch/stage" bin share
+tar -xzf "dist/zovfmt-${target}.tar.gz" -C "$scratch/unpacked"
 test -f "$scratch/unpacked/share/licenses/zovfmt/LICENSE"
 "$python" tests/platform_smoke.py "$scratch/unpacked/bin/zovfmt$suffix"
