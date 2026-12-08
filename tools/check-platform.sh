@@ -52,6 +52,37 @@ for index, start in enumerate(starts):
             capture_output=True, text=True,
         )
         if result.returncode:
+            if index == 5 and version == "--view-v1":
+                declaration = fixture[start.start():end]
+                lines = declaration.splitlines()
+                body_end = next(
+                    i for i, line in enumerate(lines) if line.rstrip().endswith("= {")
+                )
+                header = lines[:body_end + 1]
+                statements = [
+                    line for line in lines[body_end + 1:]
+                    if line.startswith("    ") and line.rstrip().endswith(";")
+                ]
+                for statement_count in range(1, len(statements) + 1):
+                    candidate = scratch / f"main prefix {statement_count}.zov"
+                    candidate.write_text(
+                        fixture[:start.start()]
+                        + "\n".join(header + statements[:statement_count])
+                        + "\n};\n",
+                        encoding="utf-8",
+                    )
+                    isolated_report = scratch / f"main report {statement_count}.txt"
+                    isolated = subprocess.run(
+                        [compiler, "syntax", version, "--input", candidate,
+                         "--output", isolated_report],
+                        capture_output=True, text=True,
+                    )
+                    if isolated.returncode:
+                        sys.exit(
+                            f"--view-v1 crashed at main statement {statement_count}: "
+                            f"{statements[statement_count - 1].strip()} "
+                            f"(status {isolated.returncode})"
+                        )
             sys.exit(
                 f"{version} failed at declaration prefix {index + 1} "
                 f"(status {result.returncode}): {result.stderr.strip()}"
