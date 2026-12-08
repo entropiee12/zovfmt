@@ -75,6 +75,6 @@ mkdir -p dist "$scratch/stage/bin" "$scratch/stage/share/licenses/zovfmt" "$scra
 cp "$formatter" "$scratch/stage/bin/zovfmt$suffix"
 cp LICENSE "$scratch/stage/share/licenses/zovfmt/LICENSE"
 tar -czf "dist/zovfmt-$target.tar.gz" -C "$scratch/stage" bin share
-tar -xzf "dist/zovfmt-$target.tar.gz" -C "$scratch/stage" bin share
+tar -xzf "dist/zovfmt-$target.tar.gz" -C "$scratch/unpacked"
 test -f "$scratch/unpacked/share/licenses/zovfmt/LICENSE"
 "$python" tests/platform_smoke.py "$scratch/unpacked/bin/zovfmt$suffix"
