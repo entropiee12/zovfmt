@@ -27,6 +27,13 @@ trap 'rm -rf "$scratch"' EXIT
 prefix="$scratch/install prefix"
 "$compiler" pkg install . --prefix "$prefix"
 formatter="$prefix/bin/zovfmt$suffix"
+syntax_input="$scratch/syntax input.zov"
+syntax_output="$scratch/syntax report.txt"
+compiler_dir=$(cd "$(dirname "$compiler")" && pwd)
+cp "$compiler_dir/tests/08_println_chain.zov" "$syntax_input"
+"$compiler" syntax --view-v2 --input "$syntax_input" --output "$syntax_output"
+grep -qx 'ZOV-SYNTAX 2' "$syntax_output"
+grep -qx 'OK' "$syntax_output"
 "$python" tests/platform_smoke.py "$formatter"
 
 if [[ "$target" != windows-* ]]; then
@@ -39,7 +46,7 @@ fi
 mkdir -p dist "$scratch/stage/bin" "$scratch/stage/share/licenses/zovfmt" "$scratch/unpacked"
 cp "$formatter" "$scratch/stage/bin/zovfmt$suffix"
 cp LICENSE "$scratch/stage/share/licenses/zovfmt/LICENSE"
-tar -czf "dist/zovfmt-${target}.tar.gz" -C "$scratch/stage" bin share
-tar -xzf "dist/zovfmt-${target}.tar.gz" -C "$scratch/unpacked"
+tar -czf "dist/zovfmt-$target.tar.gz" -C "$scratch/stage" bin share
+tar -xzf "dist/zovfmt-$target.tar.gz" -C "$scratch/unpacked"
 test -f "$scratch/unpacked/share/licenses/zovfmt/LICENSE"
 "$python" tests/platform_smoke.py "$scratch/unpacked/bin/zovfmt$suffix"
