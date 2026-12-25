@@ -8,7 +8,7 @@
 
 zovfmt formats Zov source into a consistent, readable style. It is a source-layout tool: it may change whitespace and line breaks, but must not change program meaning, token spelling, declaration order, comments, or literal contents.
 
-Zov is an experimental systems language with C-like syntax, ownership and borrow checking, and a C99 compiler backend. zovfmt must follow the language accepted by the Zov compiler; it must not define a competing dialect or depend on C output.
+Zov is an experimental systems language with C-like syntax, ownership and borrow checking, a supported ISO C99 backend, and an experimental, incomplete native backend. zovfmt must follow the language accepted by the Zov compiler; it must not define a competing dialect or depend on generated backend output.
 
 The formatter executable is built from Zov source with the Zov compiler. The formatter's application logic must remain in Zov; Zov's compiler may lower that source through its C99 backend. Zov source may use the language's C interoperability for operating-system interfaces where the standard library does not yet provide an API.
 
