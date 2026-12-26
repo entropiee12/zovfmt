@@ -8,7 +8,7 @@
 
 zovfmt formats Zov source into a consistent, readable style. It is a source-layout tool: it may change whitespace and line breaks, but must not change program meaning, token spelling, declaration order, comments, or literal contents.
 
-Zov is an experimental systems language with C-like syntax, ownership and borrow checking, and a C99 compiler backend. zovfmt must follow the language accepted by the Zov compiler; it must not define a competing dialect or depend on C output.
+Zov is an experimental systems language with C-like syntax, ownership and borrow checking, a supported ISO C99 backend, and an experimental, incomplete native backend. zovfmt must follow the language accepted by the Zov compiler; it must not define a competing dialect or depend on generated backend output.
 
 The formatter executable is built from Zov source with the Zov compiler. The formatter's application logic must remain in Zov; Zov's compiler may lower that source through its C99 backend. Zov source may use the language's C interoperability for operating-system interfaces where the standard library does not yet provide an API.
 
@@ -91,9 +91,12 @@ zovfmt [OPTIONS] [PATH ...]
 - `--diff`: print unified diffs; do not write; exit 1 if any file differs.
 - `--stdin-filepath PATH`: provide a filename for stdin diagnostics and explicitly select stdin.
 - `--config PATH`: load an explicit config file.
+- `--compiler PATH`: select the Zov compiler used for syntax validation. If omitted, use `ZOV`, then `zov` on `PATH`.
 - `--version` and `--help`.
 
-Exit statuses: 0 for success/no changes, 1 for check or diff finding changes, and 2 for usage, configuration, parse, read, or write errors. Process all requested files where safe, report every failure, and return 2 if any file fails.
+The compiler validates each input and its token spans are compared with the formatter lexer before formatting. A compiler with `zov syntax --view-v2` is required at runtime.
+
+Exit statuses: 0 for success/no changes, 1 for check or diff finding changes, and 2 for usage, configuration, parse, read, compiler, or write errors. Process all requested files where safe, report every failure, and return 2 if any file fails.
 
 Load `zovfmt.toml` from the current directory, or use `--config PATH`.
 The supported top-level keys are `root` (a relative quoted path without

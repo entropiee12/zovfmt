@@ -1,0 +1,3 @@
+developer_instructions = """
+Work on formatter parsing, layout, configuration, or CLI behavior. Read SPEC.md first. Preserve tokens, comments, literal spelling, and assertion source text. Require idempotent formatting. Keep check/diff modes read-only and preserve the atomic replacement contract for in-place writes. Test against the CI-pinned compiler.
+"""

@@ -1,3 +1,10 @@
+<p align="center">
+  <a href="https://zov-lang.pages.dev/about/brand/">
+    <img src="https://zov-lang.pages.dev/assets/zovi/black-transparent/zovi-black-transparent-64.png#gh-light-mode-only" alt="Zovi, the Zov mascot" width="48" />
+    <img src="https://zov-lang.pages.dev/assets/zovi/white-transparent/zovi-white-transparent-64.png#gh-dark-mode-only" alt="Zovi, the Zov mascot" width="48" />
+  </a>
+</p>
+
 # zovfmt
 
 Early-stage source formatter, written in [Zov](https://github.com/entropiee12/zov) with C interoperability for system calls. See the [specification](SPEC.md).
@@ -47,6 +54,7 @@ make ZOV=/path/to/zov
 ./zovfmt file.zov
 ./zovfmt --check file.zov
 ./zovfmt --diff file.zov
+./zovfmt --compiler /path/to/zov file.zov
 cat file.zov | ./zovfmt
 cat file.zov | ./zovfmt --stdin-filepath file.zov
 ```
@@ -57,8 +65,9 @@ cat file.zov | ./zovfmt --stdin-filepath file.zov
 | Directory | Recurse into directories and select `.zov` files. Skip symlinks and paths through symlinked directories. |
 | No path or `.` | Format the configured root. With no path, piped or redirected input is formatted to stdout. |
 | `--check` / `--diff` | Read-only. Diff goes to stdout, and diagnostics go to stderr. |
+| `--compiler PATH` | Select the compiler used to validate syntax and compare token spans. Defaults to `ZOV` or `zov` on `PATH`. |
 
-The formatter targets 100 columns and preserves token spelling, comments, C header paths, and assertion text. The compiler handles semantic validation.
+The formatter targets 100 columns and preserves token spelling, comments, C header paths, and assertion text. Before formatting, it asks the compiler to parse the source and compares compiler token spans with its comment-preserving lexer. The formatter still owns layout; the compiler owns syntax acceptance.
 
 ## Project configuration
 
@@ -115,3 +124,5 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution and pull request standar
 ## License
 
 The formatter is licensed under [GPL-3.0-only](LICENSE). See [LICENSING.md](LICENSING.md) for component scope and third-party notices.
+
+[Zovi brand guide](https://zov-lang.pages.dev/about/brand/)

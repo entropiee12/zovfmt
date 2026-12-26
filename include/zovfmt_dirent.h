@@ -68,6 +68,31 @@ static inline int zovfmt_fchmod(int fd, unsigned int mode)
 #endif
 }
 
+static inline int zovfmt_tempfile(char *path, size_t capacity, const char *prefix)
+{
+#ifdef _WIN32
+    char directory[MAX_PATH];
+    DWORD length = GetTempPathA((DWORD)sizeof(directory), directory);
+    if (length == 0 || length >= sizeof(directory))
+        return -1;
+    int written = snprintf(path, capacity, "%s%sXXXXXX", directory, prefix);
+    if (written < 0 || (size_t)written >= capacity)
+        return -1;
+    if (!_mktemp(path))
+        return -1;
+    return _open(path, _O_CREAT | _O_EXCL | _O_RDWR | _O_BINARY,
+                 _S_IREAD | _S_IWRITE);
+#else
+    const char *directory = getenv("TMPDIR");
+    if (directory == NULL || directory[0] == '\0')
+        directory = "/tmp";
+    int written = snprintf(path, capacity, "%s/%sXXXXXX", directory, prefix);
+    if (written < 0 || (size_t)written >= capacity)
+        return -1;
+    return mkstemp(path);
+#endif
+}
+
 static inline int zovfmt_mkstemp(char *path)
 {
 #ifdef _WIN32
@@ -77,6 +102,16 @@ static inline int zovfmt_mkstemp(char *path)
 #else
     return mkstemp(path);
 #endif
+}
+
+static inline int zovfmt_write_bytes(const char *path, const void *bytes, size_t length)
+{
+    FILE *stream = fopen(path, "wb");
+    if (stream == NULL)
+        return -1;
+    size_t written = fwrite(bytes, 1, length, stream);
+    int closed = fclose(stream);
+    return written == length && closed == 0 ? 0 : -1;
 }
 
 static inline FILE *zovfmt_fdopen(int fd)
